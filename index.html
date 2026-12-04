@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SAVIOUR — Disaster response console</title>
+<meta name="description" content="Autonomous drone response, survivor triage and civilian reporting for disaster operations.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%2317181b'/%3E%3Cg stroke='%23ffffff' stroke-width='1.5' fill='none'%3E%3Ccircle cx='12' cy='12' r='6'/%3E%3Cpath d='M12 2v3M12 19v3M2 12h3M19 12h3'/%3E%3C/g%3E%3Ccircle cx='12' cy='12' r='2' fill='%23ffffff'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/css/base.css">
+<link rel="stylesheet" href="assets/css/mission.css">
+</head>
+<body>
+<div id="app">
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+          <circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2" fill="currentColor" stroke="none"/>
+          <path d="M12 1.5v3M12 19.5v3M1.5 12h3M19.5 12h3"/>
+        </svg>
+      </span>
+      <span class="brand-name">SAVIOUR</span>
+      <span class="brand-sub">Disaster response</span>
+    </div>
+
+    <div class="mission">
+      <span class="mission-name">OP. JALPUR <span class="sep">/</span> Sector 7</span>
+      <span class="mission-status"><i class="live"></i>Live sweep</span>
+    </div>
+
+    <div class="top-actions">
+      <button class="btn primary" id="report-open">Report emergency</button>
+      <button class="btn" id="scan-open">Scan image</button>
+      <span class="v-divider"></span>
+      <div class="clock-box">
+        <span class="clock" id="clock">T+00:00</span>
+        <span class="clock-label">Mission time</span>
+      </div>
+      <button class="btn icon" id="pause-btn" title="Pause simulation (Space)" aria-label="Pause simulation">
+        <svg class="ico" id="pause-icon" viewBox="0 0 16 16" width="14" height="14" fill="currentColor"><rect x="3" y="2" width="3.5" height="12" rx="1"/><rect x="9.5" y="2" width="3.5" height="12" rx="1"/></svg>
+      </button>
+      <button class="btn" id="speed-btn" title="Simulation speed">1×</button>
+      <button class="btn icon" id="reset-btn" title="Reset mission (R)" aria-label="Reset mission">
+        <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2.5 8a5.5 5.5 0 1 0 1.8-4.1"/><path d="M2 2v4h4"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main>
+    <aside class="col left">
+      <section class="panel">
+        <header class="panel-head">
+          <h2>Air fleet</h2>
+          <span class="meta" id="fleet-count">3 airborne</span>
+        </header>
+        <div class="list" id="fleet-list"></div>
+      </section>
+
+      <section class="panel">
+        <header class="panel-head">
+          <h2>Field teams</h2>
+          <span class="meta" id="team-count">2 ready</span>
+        </header>
+        <div class="list" id="crew-list"></div>
+      </section>
+
+      <section class="panel">
+        <div class="stats">
+          <div class="stat"><b id="stat-detected">0</b><span>Detected</span></div>
+          <div class="stat red"><b id="stat-critical">0</b><span>Critical</span></div>
+          <div class="stat green"><b id="stat-rescued">0</b><span>Recovered</span></div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="row">
+          <div>
+            <div class="row-title">Autonomous dispatch</div>
+            <div class="row-sub" id="auto-sub">Critical contacts assigned first</div>
+          </div>
+          <button class="switch on" id="auto-toggle" role="switch" aria-checked="true" aria-label="Autonomous dispatch"><span></span></button>
+        </div>
+        <div class="row">
+          <div>
+            <div class="row-title">Edge link</div>
+            <div class="row-sub">On-device AI · offline capable</div>
+          </div>
+          <span class="badge ok">Online</span>
+        </div>
+      </section>
+    </aside>
+
+    <section class="map-shell">
+      <div class="map-toolbar">
+        <div class="map-title"><i class="live"></i>Sector 7 <span class="sep">·</span> Jalpur floodplain</div>
+        <div class="map-meta">
+          <span>GPS lock</span>
+          <span>Uplink 98%</span>
+          <span id="cursor-coords">23.4400 N / 85.3100 E</span>
+        </div>
+      </div>
+
+      <div class="map-stage" id="map-stage">
+        <svg id="map" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Live tactical map of flood-affected Sector 7">
+          <rect x="0" y="0" width="1600" height="1000" fill="#f1f0ea"/>
+          <g id="g-roads"></g>
+          <g id="g-buildings"></g>
+          <g id="g-hills"></g>
+          <g id="g-river"></g>
+          <g id="g-flood"></g>
+          <g id="g-landmarks"></g>
+          <g id="g-grid"></g>
+          <g id="g-geo"></g>
+          <g id="g-paths"></g>
+          <g id="g-links"></g>
+          <g id="g-hazards"></g>
+          <g id="g-crews"></g>
+          <g id="g-drones"></g>
+          <g id="g-survivors"></g>
+          <g id="g-fx"></g>
+        </svg>
+
+        <div class="legend">
+          <span class="legend-title">Triage</span>
+          <span class="lg"><i class="dot red"></i>Critical</span>
+          <span class="lg"><i class="dot amber"></i>Stable</span>
+          <span class="lg"><i class="dot green"></i>Safe</span>
+          <span class="lg"><i class="dot hazard"></i>Hazard</span>
+        </div>
+
+        <div class="scale">
+          <span>500 m</span>
+          <div class="scale-line"></div>
+        </div>
+
+        <div class="detail" id="detail" aria-live="polite"></div>
+
+        <div class="mission-banner" id="mission-banner" aria-live="polite">
+          <div class="complete-card">
+            <div class="complete-kicker"><i></i>Sector 7 · all clear</div>
+            <h2>Mission complete</h2>
+            <p class="complete-copy" id="complete-copy">All contacts classified.</p>
+            <div class="complete-metrics">
+              <div><b id="complete-pax">0</b><span>People recovered</span></div>
+              <div><b id="complete-safe">0</b><span>Safe on high ground</span></div>
+              <div><b id="complete-time">T+00:00</b><span>Mission time</span></div>
+            </div>
+            <button class="btn primary" id="complete-reset">Run new sweep</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="map-footer">
+        <div class="layers">
+          <span class="lbl">Layers</span>
+          <button class="chip on" data-layer="flood">Flood</button>
+          <button class="chip on" data-layer="paths">Flight paths</button>
+          <button class="chip on" data-layer="grid">Sector grid</button>
+          <button class="chip on" data-layer="hazards">Hazards</button>
+        </div>
+        <div class="hint"><kbd>Space</kbd> pause <span class="sep">·</span> click a contact to triage</div>
+      </div>
+    </section>
+
+<aside class="col right">
+
+  <!-- SAFE SHELTERS -->
+  <section class="panel shelter-panel">
+    <header class="panel-head">
+      <h2>Safe Shelters</h2>
+      <span class="meta" id="shelter-count">3 shelters</span>
+    </header>
+
+    <div class="shelter-list" id="shelter-list">
+      <div class="shelter-card">
+        <div>
+          <strong>Central Relief Camp</strong>
+          <span>Sector 2 · 120 beds</span>
+        </div>
+        <span class="badge ok">Available</span>
+      </div>
+
+      <div class="shelter-card">
+        <div>
+          <strong>North Rescue Center</strong>
+          <span>Sector 5 · 80 beds</span>
+        </div>
+        <span class="badge ok">Available</span>
+      </div>
+
+      <div class="shelter-card">
+        <div>
+          <strong>South Community Hall</strong>
+          <span>Sector 8 · 50 beds</span>
+        </div>
+        <span class="badge">Limited</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- TRIAGE QUEUE -->
+  <section class="panel queue-panel">
+    <header class="panel-head">
+      <h2>Triage queue</h2>
+      <span class="meta" id="queue-count">0 contacts</span>
+    </header>
+    <div class="queue" id="queue-list"></div>
+  </section>
+
+  <!-- ACTIVITY -->
+  <section class="panel log-panel">
+    <header class="panel-head">
+      <h2>Activity</h2>
+      <span class="meta"><i class="live"></i>Live</span>
+    </header>
+    <div class="log" id="log-list"></div>
+  </section>
+
+</aside>
+
+<div class="scrim" id="scrim"></div>
+
+<aside class="drawer" id="report-drawer" aria-hidden="true" aria-labelledby="report-title">
+  <header class="drawer-head">
+    <div>
+      <h2 id="report-title">Report emergency</h2>
+      <p>Adds a verified civilian contact to the live queue.</p>
+    </div>
+    <button class="btn icon" data-close="report" aria-label="Close">
+      <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+    </button>
+  </header>
+
+  <form class="form" id="report-form">
+    <label class="field">Your name
+      <input id="report-name" required placeholder="e.g. A. Sharma" autocomplete="name">
+    </label>
+    <label class="field">Location
+      <input id="report-location" required placeholder="e.g. Block C-8, near the canal">
+    </label>
+    <div class="field-row">
+      <label class="field">Disaster type
+        <select id="report-type">
+          <option>Flood</option>
+          <option>Fire</option>
+          <option>Earthquake</option>
+          <option>Landslide</option>
+          <option>Other</option>
+        </select>
+      </label>
+      <label class="field">Priority
+        <select id="report-priority">
+          <option value="Critical">Critical</option>
+          <option value="Warning">Stable</option>
+          <option value="Low">Safe</option>
+        </select>
+      </label>
+    </div>
+    <label class="field">People affected
+      <input id="report-people" type="number" min="1" max="50" value="2">
+    </label>
+    <label class="field">Details
+      <textarea id="report-notes" rows="3" placeholder="What can you see? Water level, injuries, access…"></textarea>
+    </label>
+    <div class="form-actions">
+      <button type="button" class="btn" data-close="report">Cancel</button>
+      <button type="submit" class="btn primary">Submit report</button>
+    </div>
+    <p class="form-note">Demo: reports join the AI triage queue immediately and appear on the map.</p>
+  </form>
+</aside>
+
+<div class="modal" id="scan-modal" aria-hidden="true">
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="scan-title">
+    <header class="drawer-head">
+      <div>
+        <h2 id="scan-title">Scan aerial image</h2>
+        <p>RGB or thermal frame, analysed on the edge device.</p>
+      </div>
+      <button class="btn icon" data-close="scan" aria-label="Close">
+        <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+      </button>
+    </header>
+
+    <div class="modal-body">
+      <label class="dropzone" id="dropzone">
+        <input type="file" id="scan-file" accept="image/*" hidden>
+        <img id="scan-preview" alt="Uploaded aerial image preview" hidden>
+        <div class="drop-empty" id="drop-empty">
+          <strong>Choose an image</strong>
+          <span>Drag a frame here or click to browse</span>
+        </div>
+      </label>
+      <div class="scan-result" id="scan-result" hidden></div>
+    </div>
+
+    <footer class="modal-actions">
+      <button class="btn" id="scan-analyze" disabled>Analyse image</button>
+      <button class="btn primary" id="scan-add" disabled>Add detected contact</button>
+    </footer>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="assets/js/data.js"></script>
+<script src="assets/js/terrain.js"></script>
+<script src="assets/js/sim.js"></script>
+<script src="assets/js/app.js"></script>
+</body>
+</html>
