@@ -17,8 +17,14 @@
     completeShown: false,
     scanFile: null,
     scanData: null,
-    toastTimer: 0
+    toastTimer: 0,
+    sensorDrone: null,
+    sensorMode: 'thermal',
+    lastSensorKey: '',
+    lastAnimalKey: '',
+    captureTarget: null
   };
+  let sceneSeq = 0;
   const refs = {};
 
   const esc = (v) => String(v == null ? '' : v)
@@ -53,6 +59,19 @@
     return eta === null ? '—' : `${Math.max(0, Math.ceil(eta))}s`;
   }
 
+  function fmtCountdown(seconds) {
+    const total = Math.max(0, Math.ceil(seconds || 0));
+    return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+  }
+
+  function timerClass(seconds, overdue) {
+    if (overdue) return 'overdue';
+    if (seconds == null) return '';
+    if (seconds <= 10) return 'danger';
+    if (seconds <= 25) return 'warn';
+    return '';
+  }
+
   function shortLabel(str) {
     return String(str || '').replace(/\s+/g, ' ').trim().toUpperCase().slice(0, 14) || 'REPORT';
   }
@@ -81,14 +100,18 @@
     [
       'clock', 'pause-btn', 'pause-icon', 'speed-btn', 'reset-btn',
       'fleet-list', 'crew-list', 'fleet-count', 'team-count',
-      'stat-detected', 'stat-critical', 'stat-rescued',
-      'auto-toggle', 'auto-sub', 'map', 'cursor-coords', 'map-stage',
+      'stat-detected', 'stat-critical', 'stat-rescued', 'stat-ontime',
+      'auto-toggle', 'auto-sub', 'map', 'cursor-coords', 'map-stage', 'next-window',
+      'sensor-view', 'sensor-info', 'sensor-mode-label', 'sensor-modes', 'capture-open',
       'queue-list', 'queue-count', 'log-list', 'detail', 'mission-banner',
-      'complete-copy', 'complete-pax', 'complete-safe', 'complete-time',
+      'complete-copy', 'complete-pax', 'complete-on-time', 'complete-animals', 'complete-time',
+      'animal-list', 'animal-count',
       'report-drawer', 'report-form', 'report-name', 'report-location',
       'report-type', 'report-priority', 'report-people', 'report-notes',
       'scrim', 'scan-modal', 'scan-file', 'scan-preview', 'drop-empty',
-      'scan-analyze', 'scan-add', 'scan-result', 'toast'
+      'scan-analyze', 'scan-add', 'scan-result',
+      'capture-modal', 'capture-title', 'capture-rgb', 'capture-thermal', 'capture-meta',
+      'toast'
     ].forEach(id => {
       refs[id.replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = document.getElementById(id);
     });
@@ -99,6 +122,7 @@
     refs.gLinks = $('#g-links');
     refs.gPaths = $('#g-paths');
     refs.gHazards = $('#g-hazards');
+    refs.gAnimals = $('#g-animals');
     refs.gFx = $('#g-fx');
     refs.fleet = [];
     refs.crews = [];
@@ -116,15 +140,22 @@
     ui.hudAcc = 0;
     ui.lastTs = 0;
     ui.completeShown = false;
+    ui.sensorDrone = world.drones[0] ? world.drones[0].id : null;
+    ui.sensorMode = 'thermal';
+    ui.lastSensorKey = '';
+    ui.captureTarget = null;
 
     refs.missionBanner.classList.remove('show');
     refs.detail.classList.remove('show');
     refs.detail.innerHTML = '';
-    ['g-paths', 'g-links', 'g-hazards', 'g-crews', 'g-drones', 'g-survivors', 'g-fx'].forEach(id => {
+    ['g-paths', 'g-links', 'g-hazards', 'g-animals', 'g-crews', 'g-drones', 'g-survivors', 'g-fx'].forEach(id => {
       const g = document.getElementById(id);
       if (g) g.innerHTML = '';
     });
-    document.querySelectorAll('.chip').forEach(btn => btn.classList.add('on'));
+    document.querySelectorAll('.layers .chip').forEach(btn => btn.classList.add('on'));
+    document.querySelectorAll('#sensor-modes .chip').forEach(btn => {
+      btn.classList.toggle('on', btn.dataset.mode === ui.sensorMode);
+    });
     ['g-flood', 'g-paths', 'g-grid', 'g-hazards'].forEach(id => {
       const g = document.getElementById(id);
       if (g) g.style.display = '';
@@ -135,10 +166,12 @@
     syncAuto();
     closeReport();
     closeScan();
+    closeCapture();
 
     buildPaths();
     buildSurvivors();
     buildHazards();
+    buildAnimals();
     buildDrones();
     buildCrews();
     buildPanels();
@@ -146,6 +179,8 @@
     refs.logList.innerHTML = '';
     drainLogs();
     renderQueue();
+    renderAnimals(true);
+    renderSensor(true);
     updateHud();
 
     ui.lastQueueRev = st.queueRev;
@@ -192,13 +227,44 @@
       ui.lastQueueRev = st.queueRev;
     });
 
-    document.querySelectorAll('.chip').forEach(btn => {
+    document.querySelectorAll('.layers .chip').forEach(btn => {
       btn.addEventListener('click', () => {
         const on = btn.classList.toggle('on');
         const map = { flood: 'g-flood', paths: 'g-paths', grid: 'g-grid', hazards: 'g-hazards' };
         const g = document.getElementById(map[btn.dataset.layer]);
         if (g) g.style.display = on ? '' : 'none';
       });
+    });
+
+    refs.fleetList.addEventListener('click', (e) => {
+      const row = e.target.closest('.unit[data-drone]');
+      if (!row) return;
+      ui.sensorDrone = row.dataset.drone;
+      renderSensor(true);
+    });
+
+    refs.sensorModes.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-mode]');
+      if (!btn) return;
+      ui.sensorMode = btn.dataset.mode;
+      refs.sensorModes.querySelectorAll('[data-mode]').forEach(b => b.classList.toggle('on', b === btn));
+      renderSensor(true);
+    });
+
+    refs.captureOpen.addEventListener('click', () => {
+      const d = world.drones.find(x => x.id === ui.sensorDrone);
+      const s = d && d.lastCapture ? SV.sim.getSurvivor(d.lastCapture.survivorId) : null;
+      openCapture(s ? s.id : st.selected, ui.sensorDrone);
+    });
+
+    refs.animalList.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-animal]');
+      if (!btn) return;
+      if (SV.sim.rescueAnimal(btn.dataset.animal)) {
+        renderAnimals();
+        updateHud();
+        toast('Welfare team dispatched');
+      }
     });
 
     refs.queueList.addEventListener('click', (e) => {
@@ -210,6 +276,7 @@
       const btn = e.target.closest('[data-action]');
       if (!btn) return;
       if (btn.dataset.action === 'close') { selectSurvivor(null); return; }
+      if (btn.dataset.action === 'capture') { openCapture(st.selected); return; }
       if (btn.dataset.action === 'dispatch') {
         const s = SV.sim.getSurvivor(st.selected);
         if (!s) return;
@@ -248,6 +315,7 @@
       btn.addEventListener('click', () => {
         if (btn.dataset.close === 'report') closeReport();
         if (btn.dataset.close === 'scan') closeScan();
+        if (btn.dataset.close === 'capture') closeCapture();
       });
     });
 
@@ -272,7 +340,8 @@
       const tag = (document.activeElement && document.activeElement.tagName) || '';
       const typing = /INPUT|TEXTAREA|SELECT/.test(tag) || document.activeElement.isContentEditable;
       if (e.key === 'Escape') {
-        if (refs.scanModal.classList.contains('show')) closeScan();
+        if (refs.captureModal.classList.contains('show')) closeCapture();
+        else if (refs.scanModal.classList.contains('show')) closeScan();
         else if (refs.reportDrawer.classList.contains('show')) closeReport();
         else selectSurvivor(null);
         return;
@@ -363,6 +432,30 @@
     world.hazards.forEach(h => makeHazard(h));
   }
 
+  function makeAnimal(a) {
+    const g = svgEl('g', {
+      class: `animal animal-${a.species}`,
+      transform: `translate(${a.x} ${a.y})`
+    }, refs.gAnimals);
+    svgEl('title', { text: `${a.name} · ${a.area}` }, g);
+    const inner = svgEl('g', { class: 'animal-inner' }, g);
+    svgEl('circle', { class: 'animal-halo', r: 14 }, inner);
+    const paw = svgEl('g', { class: 'paw' }, inner);
+    svgEl('circle', { cx: -4.6, cy: -4.2, r: 1.9 }, paw);
+    svgEl('circle', { cx: 0, cy: -6.2, r: 1.9 }, paw);
+    svgEl('circle', { cx: 4.6, cy: -4.2, r: 1.9 }, paw);
+    svgEl('ellipse', { cx: 0, cy: 1.4, rx: 4.6, ry: 3.6 }, paw);
+    svgEl('text', { class: 'animal-tag', y: -17, 'text-anchor': 'middle', text: a.name.toUpperCase() }, inner);
+    const timer = svgEl('text', { class: 'animal-timer', y: 24, 'text-anchor': 'middle', text: '' }, inner);
+    a.el = g;
+    a.timerEl = timer;
+    return g;
+  }
+
+  function buildAnimals() {
+    world.animals.forEach(a => makeAnimal(a));
+  }
+
   function buildDrones() {
     world.drones.forEach(d => {
       const g = svgEl('g', { class: 'drone', transform: `translate(${d.x} ${d.y})` }, refs.gDrones);
@@ -397,19 +490,27 @@
     refs.fleet = [];
     world.drones.forEach(d => {
       const row = document.createElement('div');
-      row.className = 'unit';
+      row.className = 'unit unit-drone';
+      row.dataset.drone = d.id;
       row.style.setProperty('--u', d.color);
       row.innerHTML = `
         <div class="unit-top">
-          <span class="unit-name"><i class="unit-dot"></i>${esc(d.name)}</span>
+          <span class="unit-name"><i class="unit-dot"></i>${esc(d.name)}<em class="unit-callsign">${esc(d.callsign || '')}</em></span>
           <span class="unit-state" data-el="state">Transit</span>
         </div>
-        <div class="unit-meta"><span>Sector ${esc(d.sector.id)}</span><span>${esc(d.alt)} m</span><span>${esc(d.speedLabel)}</span></div>
-        <div class="battery"><i data-el="bat"></i></div>`;
+        <div class="unit-meta"><span>Sector ${esc(d.sector.id)}</span><span>${esc(d.alt)} m</span><span>${esc(d.speedLabel)}</span><span>${esc(d.signal)}% link</span></div>
+        <div class="unit-battery">
+          <div class="battery"><i data-el="bat"></i></div>
+          <span class="bat-text" data-el="batval">${esc(d.battery)}%</span>
+        </div>
+        <div class="unit-capture"><span>${esc(d.sensors || 'Thermal + RGB')}</span><span class="unit-capture-label" data-el="capture">Awaiting capture</span></div>`;
       refs.fleetList.appendChild(row);
       refs.fleet.push({
+        row,
         state: row.querySelector('[data-el="state"]'),
-        bat: row.querySelector('[data-el="bat"]')
+        bat: row.querySelector('[data-el="bat"]'),
+        batVal: row.querySelector('[data-el="batval"]'),
+        capture: row.querySelector('[data-el="capture"]')
       });
     });
 
@@ -434,6 +535,230 @@
         bar: row.querySelector('[data-el="bar"]')
       });
     });
+  }
+
+  /* ---------------- sensor feed + captures ---------------- */
+
+  function sceneSVG(s, mode, drone) {
+    const thermal = mode === 'thermal';
+    const uid = 'cap' + (++sceneSeq);
+    const r = mulberry32(hashStr((s && s.id || 'x') + ':' + (s && s.name || '') + ':' + mode));
+    const W = 320, H = 184;
+    const px = 120 + Math.round(r() * 78);
+    const py = 92 + Math.round(r() * 16);
+    const label = esc((s && s.short) || 'CONTACT');
+    const out = [];
+
+    out.push(`<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid slice" role="img" aria-label="${thermal ? 'Thermal body heat' : 'RGB surroundings'} capture">`);
+    out.push(`<defs>
+      <linearGradient id="${uid}sky" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="${thermal ? '#0a1424' : '#e3ece9'}"/>
+        <stop offset="1" stop-color="${thermal ? '#0f2334' : '#c8dbda'}"/>
+      </linearGradient>
+      <linearGradient id="${uid}water" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="${thermal ? '#0c2638' : '#b9d3d8'}"/>
+        <stop offset="1" stop-color="${thermal ? '#071726' : '#a8c6cf'}"/>
+      </linearGradient>
+      <radialGradient id="${uid}heat">
+        <stop offset="0" stop-color="#fff8c7" stop-opacity=".98"/>
+        <stop offset=".28" stop-color="#ffd166" stop-opacity=".92"/>
+        <stop offset=".56" stop-color="#f97316" stop-opacity=".55"/>
+        <stop offset=".82" stop-color="#dc2626" stop-opacity=".22"/>
+        <stop offset="1" stop-color="#dc2626" stop-opacity="0"/>
+      </radialGradient>
+      <radialGradient id="${uid}peak">
+        <stop offset="0" stop-color="#ffffff" stop-opacity=".95"/>
+        <stop offset=".45" stop-color="#fff3b0" stop-opacity=".65"/>
+        <stop offset="1" stop-color="#ffb703" stop-opacity="0"/>
+      </radialGradient>
+    </defs>`);
+    out.push(`<rect width="${W}" height="${H}" fill="url(#${uid}sky)"/>`);
+
+    // distant flood water
+    out.push(`<rect y="58" width="${W}" height="${H - 58}" fill="url(#${uid}water)"/>`);
+    for (let i = 0; i < 11; i++) {
+      const y = 68 + i * 10 + r() * 3;
+      const x = r() * 200;
+      out.push(`<path d="M ${x.toFixed(0)} ${y.toFixed(0)} q 22 -3 44 0 t 44 0" fill="none" stroke="${thermal ? '#16405a' : '#9fc0c8'}" stroke-width="1" opacity="${thermal ? '.55' : '.7'}"/>`);
+    }
+
+    // rooftops and surrounding structures
+    const roof = (x, y, w, h, extra) => {
+      const fill = thermal ? (extra ? '#122b3d' : '#0f2536') : (extra ? '#cfdad7' : '#dce6e2');
+      out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="2" fill="${fill}" stroke="${thermal ? '#1d425a' : '#b6c9c6'}" stroke-width="1"/>`);
+      if (!thermal) {
+        out.push(`<rect x="${x + 4}" y="${y + 4}" width="${w - 8}" height="${h - 8}" fill="none" stroke="#bccfcc" stroke-width=".8" stroke-dasharray="3 4"/>`);
+      }
+    };
+    roof(14, 30, 86, 46);
+    roof(226, 18, 74, 54, true);
+    roof(204, 118, 98, 50);
+    roof(px - 44, py - 34, 88, 56, true);
+
+    // trees / debris for scale
+    out.push(`<circle cx="64" cy="46" r="10" fill="${thermal ? '#0d2f3a' : '#a9c5b8'}" opacity=".9"/>`);
+    out.push(`<circle cx="74" cy="50" r="7" fill="${thermal ? '#0d2f3a' : '#b6cec2'}" opacity=".9"/>`);
+    out.push(`<rect x="244" y="142" width="30" height="5" rx="2" fill="${thermal ? '#1f3d50' : '#b0c4c4'}" transform="rotate(-12 244 142)"/>`);
+
+    // person on the foreground roof
+    if (thermal) {
+      out.push(`<ellipse cx="${px}" cy="${py - 6}" rx="26" ry="31" fill="url(#${uid}heat)"/>`);
+      out.push(`<ellipse cx="${px}" cy="${py - 4}" rx="12" ry="16" fill="url(#${uid}peak)" opacity=".85"/>`);
+      out.push(`<circle cx="${px}" cy="${py - 20}" r="5.5" fill="#ffd166" opacity=".95"/>`);
+      out.push(`<path d="M ${px - 6} ${py - 13} Q ${px} ${py - 16} ${px + 6} ${py - 13} L ${px + 7} ${py + 5} L ${px - 7} ${py + 5} Z" fill="#f97316" opacity=".8"/>`);
+      out.push(`<circle cx="${px + 13}" cy="${py + 2}" r="6" fill="#ffb703" opacity=".25"/>`);
+    } else {
+      out.push(`<ellipse cx="${px}" cy="${py + 7}" rx="13" ry="4" fill="#8aa6a4" opacity=".35"/>`);
+      out.push(`<circle cx="${px}" cy="${py - 20}" r="5.5" fill="#e8b48a" stroke="#b9855f" stroke-width="1"/>`);
+      out.push(`<path d="M ${px - 6} ${py - 13} Q ${px} ${py - 16} ${px + 6} ${py - 13} L ${px + 7} ${py + 6} L ${px - 7} ${py + 6} Z" fill="#f97316" stroke="#c2410c" stroke-width=".8"/>`);
+      out.push(`<path d="M ${px - 4} ${py + 6} L ${px - 3} ${py + 13} M ${px + 4} ${py + 6} L ${px + 3} ${py + 13}" stroke="#31414a" stroke-width="2.4" stroke-linecap="round"/>`);
+    }
+
+    // targeting box
+    const accent = thermal ? '#fbbf24' : '#0f766e';
+    const bx = px - 17, by = py - 32, bw = 34, bh = 48;
+    out.push(`<g fill="none" stroke="${accent}" stroke-width="1.3">
+      <path d="M ${bx} ${by + 10} L ${bx} ${by} L ${bx + 10} ${by}"/>
+      <path d="M ${bx + bw - 10} ${by} L ${bx + bw} ${by} L ${bx + bw} ${by + 10}"/>
+      <path d="M ${bx + bw} ${by + bh - 10} L ${bx + bw} ${by + bh} L ${bx + bw - 10} ${by + bh}"/>
+      <path d="M ${bx + 10} ${by + bh} L ${bx} ${by + bh} L ${bx} ${by + bh - 10}"/>
+    </g>`);
+    out.push(`<rect x="${bx - 1}" y="${by - 17}" width="${thermal ? 64 : 70}" height="12" rx="2" fill="${thermal ? '#1a1406' : '#ffffff'}" opacity=".92"/>`);
+    out.push(`<text x="${bx + 3}" y="${by - 8}" font-family="'JetBrains Mono', monospace" font-size="6.5" font-weight="600" fill="${accent}">${thermal ? 'BODY HEAT · 38.4°C' : 'PERSON · RGB'}</text>`);
+
+    // frame furniture
+    out.push(`<rect x="8" y="8" width="${thermal ? 56 : 40}" height="13" rx="2" fill="${thermal ? '#0a1523' : '#ffffff'}" opacity=".8"/>`);
+    out.push(`<text x="12" y="17" font-family="'JetBrains Mono', monospace" font-size="6.5" font-weight="600" fill="${thermal ? '#fbbf24' : '#0f766e'}">${thermal ? 'THERMAL' : 'RGB'}</text>`);
+    out.push(`<text x="${W - 10}" y="${H - 9}" text-anchor="end" font-family="'JetBrains Mono', monospace" font-size="6.5" fill="${thermal ? '#7ba7bd' : '#5f7d7b'}">${esc((drone && drone.short) || 'S1')} · ${label}</text>`);
+    out.push(`<path d="M 16 ${H - 18} L 16 ${H - 10} L 24 ${H - 10} M ${W - 24} ${H - 10} L ${W - 16} ${H - 10} L ${W - 16} ${H - 18}" fill="none" stroke="${thermal ? '#315a70' : '#7f9c99'}" stroke-width="1"/>`);
+    out.push('</svg>');
+    return out.join('');
+  }
+
+  function scanningSVG(drone, mode) {
+    const thermal = mode === 'thermal';
+    const color = drone ? drone.color : '#2563eb';
+    return `<svg viewBox="0 0 320 184" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Sensor scanning">
+      <rect width="320" height="184" fill="${thermal ? '#0a1424' : '#e3ece9'}"/>
+      <g stroke="${thermal ? '#173a50' : '#c3d5d2'}" stroke-width="1">
+        ${Array.from({ length: 9 }, (_, i) => `<line x1="${i * 40}" y1="0" x2="${i * 40}" y2="184"/>`).join('')}
+        ${Array.from({ length: 5 }, (_, i) => `<line x1="0" y1="${i * 40}" x2="320" y2="${i * 40}"/>`).join('')}
+      </g>
+      <circle cx="160" cy="92" r="54" fill="none" stroke="${color}" stroke-opacity=".35" stroke-dasharray="4 7"/>
+      <circle cx="160" cy="92" r="30" fill="${color}" fill-opacity=".08" stroke="${color}" stroke-opacity=".45"/>
+      <circle cx="160" cy="92" r="3" fill="${color}"/>
+      <text x="160" y="166" text-anchor="middle" font-family="'JetBrains Mono', monospace" font-size="7" letter-spacing="1.5" fill="${thermal ? '#7ba7bd' : '#6f8d8a'}">SCANNING SECTOR ${esc(drone ? drone.sector.id : '—')}</text>
+    </svg>`;
+  }
+
+  function renderSensor(force) {
+    const d = world.drones.find(x => x.id === ui.sensorDrone) || world.drones[0];
+    if (!d) return;
+    ui.sensorDrone = d.id;
+    const s = d.lastCapture ? SV.sim.getSurvivor(d.lastCapture.survivorId) : null;
+    const key = `${d.id}:${ui.sensorMode}:${s ? s.id : 'none'}`;
+    if (!force && key === ui.lastSensorKey) return;
+    ui.lastSensorKey = key;
+
+    if (s) {
+      refs.sensorView.innerHTML = sceneSVG(s, ui.sensorMode, d);
+      refs.sensorInfo.innerHTML = `<b>${esc(s.short)}</b><span>${s.conf}% · ${esc(d.callsign || d.name)} · ${esc(d.alt)} m</span>`;
+    } else {
+      refs.sensorView.innerHTML = scanningSVG(d, ui.sensorMode);
+      refs.sensorInfo.innerHTML = `<b>Scanning Sector ${esc(d.sector.id)}</b><span>No body-heat lock yet</span>`;
+    }
+    refs.sensorModeLabel.textContent = ui.sensorMode === 'thermal' ? 'Thermal' : 'RGB';
+    refs.fleet.forEach(r => {
+      if (r.row) r.row.classList.toggle('selected', r.row.dataset.drone === ui.sensorDrone);
+    });
+  }
+
+  function renderAnimals(force) {
+    const rescued = world.animals.filter(a => a.rescued).length;
+    const key = world.animals.map(a => `${a.id}:${a.detected ? 1 : 0}:${a.status}:${a.rescued ? 1 : 0}:${a.missed ? 1 : 0}`).join('|');
+    if (!force && key === ui.lastAnimalKey) return;
+    ui.lastAnimalKey = key;
+
+    refs.animalCount.textContent = `${rescued} / ${world.animals.length} rescued`;
+    refs.animalList.innerHTML = world.animals.map(a => {
+      const rem = SV.sim.getAnimalRemaining(a);
+      let status = '<span class="a-wait">Not located</span>';
+      let action = '';
+      if (a.rescued) {
+        status = '<span class="a-done">Rescued · safe</span>';
+      } else if (a.missed) {
+        status = '<span class="a-missed">Window lapsed</span>';
+      } else if (a.status === 'responding') {
+        status = `<span class="a-go" data-a-go="${esc(a.id)}">Team inbound · ${Math.max(0, Math.ceil(a.timer))}s</span>`;
+      } else if (a.detected) {
+        status = `<span class="a-timer ${timerClass(rem, false)}" data-a-timer="${esc(a.id)}">Window ${fmtCountdown(rem)}</span>`;
+        action = `<button class="btn tiny" data-animal="${esc(a.id)}">Rescue</button>`;
+      }
+      return `<div class="a-row${a.rescued ? ' done' : ''}${a.missed ? ' missed' : ''}${a.status === 'responding' ? ' active' : ''}">
+        <span class="a-icon a-${esc(a.species)}" aria-hidden="true"><svg viewBox="0 0 16 16"><circle cx="4" cy="5" r="1.7"/><circle cx="8" cy="3.6" r="1.7"/><circle cx="12" cy="5" r="1.7"/><ellipse cx="8" cy="10.4" rx="4.2" ry="3.2"/></svg></span>
+        <div class="a-main"><b>${esc(a.name)}</b><span>${esc(a.area)}</span></div>
+        <div class="a-side">${status}${action}</div>
+      </div>`;
+    }).join('');
+  }
+
+  function updateAnimalTimers() {
+    refs.animalList.querySelectorAll('[data-a-timer]').forEach(el => {
+      const a = SV.sim.getAnimal(el.dataset.aTimer);
+      if (!a) return;
+      const rem = SV.sim.getAnimalRemaining(a);
+      el.textContent = `Window ${fmtCountdown(rem)}`;
+      el.className = 'a-timer ' + timerClass(rem, false);
+    });
+    refs.animalList.querySelectorAll('[data-a-go]').forEach(el => {
+      const a = SV.sim.getAnimal(el.dataset.aGo);
+      if (!a) return;
+      el.textContent = `Team inbound · ${Math.max(0, Math.ceil(a.timer))}s`;
+    });
+  }
+
+  function openCapture(sId, droneId) {
+    let s = sId ? SV.sim.getSurvivor(sId) : null;
+    let d = world.drones.find(x => x.id === droneId) || null;
+    if (!s && d && d.lastCapture) s = SV.sim.getSurvivor(d.lastCapture.survivorId);
+    if (!s) s = world.survivors.find(x => x.detected && !x.rescued) || world.survivors.find(x => x.detected) || null;
+    if (!s) {
+      toast('No capture yet — drones are still sweeping');
+      return;
+    }
+    if (!d) d = world.drones.find(x => x.lastCapture && x.lastCapture.survivorId === s.id) || world.drones[0];
+    ui.captureTarget = s.id;
+    closeReport();
+    closeScan();
+
+    refs.captureTitle.textContent = `Sensor capture · ${s.short}`;
+    refs.captureRgb.innerHTML = sceneSVG(s, 'rgb', d);
+    refs.captureThermal.innerHTML = sceneSVG(s, 'thermal', d);
+
+    const rem = SV.sim.getRescueRemaining(s);
+    const windowText = s.rescued
+      ? (s.onTime ? 'On time' : 'Overdue')
+      : s.triage === 'green' ? 'No window'
+      : s.overdue ? 'Overdue' : rem == null ? '—' : fmtCountdown(rem);
+    refs.captureMeta.innerHTML = `
+      <div><span>Contact</span><b>${esc(s.name)}</b></div>
+      <div><span>Capture drone</span><b>${esc(d ? d.name : '—')}</b></div>
+      <div><span>Sensor fusion</span><b>${esc(s.sensor)}</b></div>
+      <div><span>Confidence</span><b>${s.conf}%</b></div>
+      <div><span>Rescue window</span><b class="${timerClass(rem, s.overdue)}">${esc(windowText)}</b></div>
+      <div><span>Surroundings</span><b>${esc(s.area)}</b></div>`;
+
+    refs.captureModal.classList.add('show');
+    refs.captureModal.setAttribute('aria-hidden', 'false');
+    refs.scrim.classList.add('show');
+  }
+
+  function closeCapture() {
+    refs.captureModal.classList.remove('show');
+    refs.captureModal.setAttribute('aria-hidden', 'true');
+    if (!refs.reportDrawer.classList.contains('show') && !refs.scanModal.classList.contains('show')) {
+      refs.scrim.classList.remove('show');
+    }
   }
 
   /* ---------------- rendering ---------------- */
@@ -462,10 +787,15 @@
 
     refs.queueList.innerHTML = list.map(s => {
       const status = queueStatus(s);
-      return `<button class="q-row${st.selected === s.id ? ' active' : ''}" data-id="${esc(s.id)}" style="--c:${SV.COLORS[s.triage]}">
+      const remaining = SV.sim.getRescueRemaining(s);
+      const tClass = timerClass(remaining, s.overdue);
+      const timer = remaining == null
+        ? (s.triage === 'green' ? '<span class="q-timer muted">No window</span>' : '')
+        : `<span class="q-timer ${tClass}" data-timer="${esc(s.id)}">${s.overdue ? 'OVERDUE' : fmtCountdown(remaining)}</span>`;
+      return `<button class="q-row${st.selected === s.id ? ' active' : ''}${s.overdue ? ' overdue' : ''}" data-id="${esc(s.id)}" style="--c:${SV.COLORS[s.triage]}">
         <i class="q-dot"></i>
         <div class="q-main">
-          <div class="q-name"><span>${esc(s.name)}</span><span class="q-pax">${s.pax} pax</span></div>
+          <div class="q-name"><span>${esc(s.name)}</span><span class="q-right"><span class="q-pax">${s.pax} pax</span>${timer}</span></div>
           <div class="q-meta">${esc(s.area)} · ${s.conf}% conf</div>
           <div class="q-status${status.assigned ? ' assigned' : ''}">${esc(status.text)}</div>
         </div>
@@ -500,8 +830,20 @@
       disabled = true;
     }
 
-    const thirdLabel = s.rescued || s.triage === 'green' ? 'Status' : 'Team ETA';
-    const thirdValue = s.rescued ? 'Done' : s.triage === 'green' ? 'Safe' : fmtEta(s);
+    const remaining = SV.sim.getRescueRemaining(s);
+    const etaValue = s.rescued ? 'Done' : s.triage === 'green' ? 'Safe' : fmtEta(s);
+    let windowValue = '—';
+    let windowLabel = 'Rescue window';
+    if (s.rescued) {
+      windowValue = s.onTime ? 'On time' : 'Overdue';
+      windowLabel = 'Window result';
+    } else if (s.triage === 'green') {
+      windowValue = 'No window';
+    } else if (s.overdue) {
+      windowValue = 'OVERDUE';
+    } else if (remaining != null) {
+      windowValue = fmtCountdown(remaining);
+    }
 
     refs.detail.style.setProperty('--c', SV.COLORS[kind]);
     refs.detail.innerHTML = `
@@ -516,10 +858,12 @@
       <div class="metrics">
         <div><b>${s.conf}%</b><span>AI conf.</span></div>
         <div><b>${s.pax}</b><span>People</span></div>
-        <div><b data-eta>${esc(thirdValue)}</b><span>${esc(thirdLabel)}</span></div>
+        <div><b data-eta>${esc(etaValue)}</b><span>Team ETA</span></div>
+        <div><b data-window class="window-val ${timerClass(remaining, s.overdue)}">${esc(windowValue)}</b><span>${esc(windowLabel)}</span></div>
       </div>
       <div class="detail-actions">
         <button class="btn primary" data-action="dispatch" ${disabled ? 'disabled' : ''}>${esc(buttonText)}</button>
+        <button class="btn" data-action="capture">Capture</button>
       </div>
       <p class="detail-foot">Detected ${fmtTime(s.detectedAt || 0)} · ${esc(s.sensor)}</p>`;
     refs.detail.classList.add('show');
@@ -564,11 +908,14 @@
   function showCompletion() {
     const recovered = world.survivors.filter(s => s.rescued);
     const pax = recovered.reduce((n, s) => n + s.pax, 0);
-    const safePax = world.survivors.filter(s => s.triage === 'green').reduce((n, s) => n + s.pax, 0);
+    const onTime = recovered.filter(s => s.onTime).length;
+    const overdue = recovered.length - onTime;
+    const animals = world.animals.filter(a => a.rescued).length;
     refs.completePax.textContent = pax;
-    refs.completeSafe.textContent = safePax;
+    refs.completeOnTime.textContent = `${onTime}/${recovered.length}`;
+    refs.completeAnimals.textContent = animals;
     refs.completeTime.textContent = fmtTime(st.completedAt);
-    refs.completeCopy.textContent = `${recovered.length} sites cleared · every contact classified`;
+    refs.completeCopy.textContent = `${recovered.length} sites cleared · ${animals} animal rescues · ${overdue ? overdue + ' overdue' : 'all inside window'}`;
     refs.missionBanner.classList.add('show');
   }
 
@@ -593,6 +940,35 @@
         h._revealed = true;
         h.el.classList.add('detected');
         ping(h.x, h.y, h.type === 'fire' ? SV.COLORS.red : h.type === 'water' ? '#1d4ed8' : SV.COLORS.amber);
+      }
+    }
+    for (const a of world.animals) {
+      if (!a.el) continue;
+      if (a.detected && !a._revealed) {
+        a._revealed = true;
+        a.el.classList.add('detected');
+        ping(a.x, a.y, SV.COLORS.amber);
+      }
+      if (a.rescued && !a._rescued) {
+        a._rescued = true;
+        a.el.classList.add('rescued');
+        ping(a.x, a.y, SV.COLORS.green);
+      }
+      if (a.missed && !a._missed) {
+        a._missed = true;
+        a.el.classList.add('missed');
+        ping(a.x, a.y, SV.COLORS.red);
+      }
+      if (a.el) {
+        a.el.classList.toggle('detected', a.detected);
+        a.el.classList.toggle('rescued', a.rescued);
+        a.el.classList.toggle('missed', a.missed);
+      }
+      if (a.timerEl) {
+        const rem = SV.sim.getAnimalRemaining(a);
+        a.timerEl.textContent = a.rescued ? 'SAFE' : a.missed ? 'LAPSED' : rem == null ? '' : fmtCountdown(rem);
+        a.timerEl.classList.toggle('warn', rem != null && rem <= 25);
+        a.timerEl.classList.toggle('danger', rem != null && rem <= 10);
       }
     }
     for (const c of world.crews) {
@@ -624,15 +1000,68 @@
     }
   }
 
+  function updateRescueHud() {
+    refs.queueList.querySelectorAll('[data-timer]').forEach(el => {
+      const s = SV.sim.getSurvivor(el.dataset.timer);
+      if (!s) return;
+      const rem = SV.sim.getRescueRemaining(s);
+      if (s.overdue) {
+        el.textContent = 'OVERDUE';
+        el.className = 'q-timer overdue';
+      } else if (rem == null) {
+        el.textContent = '';
+        el.className = 'q-timer';
+      } else {
+        el.textContent = fmtCountdown(rem);
+        el.className = 'q-timer ' + timerClass(rem, false);
+      }
+    });
+
+    let min = null;
+    let overdue = 0;
+    for (const s of world.survivors) {
+      if (!s.detected || s.rescued || s.triage === 'green') continue;
+      if (s.overdue) { overdue++; continue; }
+      const rem = SV.sim.getRescueRemaining(s);
+      if (rem != null && (min == null || rem < min)) min = rem;
+    }
+    if (min == null) {
+      refs.nextWindow.textContent = overdue ? `${overdue} overdue` : 'Next window —';
+      refs.nextWindow.className = 'next-window' + (overdue ? ' danger' : '');
+    } else if (overdue) {
+      refs.nextWindow.textContent = `Next window ${fmtCountdown(min)} · ${overdue} overdue`;
+      refs.nextWindow.className = 'next-window ' + timerClass(min, false);
+    } else {
+      refs.nextWindow.textContent = `Next window ${fmtCountdown(min)}`;
+      refs.nextWindow.className = 'next-window ' + timerClass(min, false);
+    }
+
+    if (st.selected) {
+      const s = SV.sim.getSurvivor(st.selected);
+      const w = refs.detail.querySelector('[data-window]');
+      if (s && w) {
+        const rem = SV.sim.getRescueRemaining(s);
+        const val = s.rescued
+          ? (s.onTime ? 'On time' : 'Overdue')
+          : s.triage === 'green' ? 'No window'
+          : s.overdue ? 'OVERDUE' : rem == null ? '—' : fmtCountdown(rem);
+        w.textContent = val;
+        w.className = 'window-val ' + timerClass(rem, s.overdue);
+      }
+    }
+  }
+
   function updateHud() {
     refs.clock.textContent = fmtTime(st.time);
 
     const detected = world.survivors.filter(s => s.detected).length;
     const critical = world.survivors.filter(s => s.detected && !s.rescued && s.triage === 'red').length;
     const rescued = world.survivors.filter(s => s.rescued).length;
+    const onTime = world.survivors.filter(s => s.rescued && s.onTime).length;
     refs.statDetected.textContent = detected;
     refs.statCritical.textContent = critical;
     refs.statRescued.textContent = rescued;
+    refs.statOntime.textContent = onTime;
     refs.fleetCount.textContent = `${world.drones.length} airborne`;
     refs.teamCount.textContent = `${world.crews.filter(c => c.state === 'idle').length} ready`;
 
@@ -652,6 +1081,15 @@
       r.state.classList.toggle('warn', low);
       r.bat.style.width = `${Math.round(d.battery)}%`;
       r.bat.classList.toggle('low', low);
+      if (r.batVal) {
+        r.batVal.textContent = `${Math.round(d.battery)}%`;
+        r.batVal.classList.toggle('low', low);
+      }
+      if (r.capture) {
+        const cs = d.lastCapture ? SV.sim.getSurvivor(d.lastCapture.survivorId) : null;
+        r.capture.textContent = cs ? `Locked · ${cs.short}` : 'Awaiting capture';
+        r.capture.classList.toggle('has', !!cs);
+      }
     });
 
     const crewLabels = { idle: 'Standby', enroute: 'En route', recovering: 'On scene', returning: 'Returning' };
@@ -676,12 +1114,18 @@
       const etaEl = refs.detail.querySelector('[data-eta]');
       if (s && etaEl) etaEl.textContent = s.rescued ? 'Done' : s.triage === 'green' ? 'Safe' : fmtEta(s);
     }
+
+    updateRescueHud();
+    updateAnimalTimers();
+    renderAnimals(false);
+    renderSensor(false);
   }
 
   /* ---------------- report drawer ---------------- */
 
   function openReport() {
     closeScan();
+    closeCapture();
     refs.reportDrawer.classList.add('show');
     refs.reportDrawer.setAttribute('aria-hidden', 'false');
     refs.scrim.classList.add('show');
@@ -691,12 +1135,13 @@
   function closeReport() {
     refs.reportDrawer.classList.remove('show');
     refs.reportDrawer.setAttribute('aria-hidden', 'true');
-    if (!refs.scanModal.classList.contains('show')) refs.scrim.classList.remove('show');
+    if (!refs.scanModal.classList.contains('show') && !refs.captureModal.classList.contains('show')) refs.scrim.classList.remove('show');
   }
 
   function closeAllPanels() {
     closeReport();
     closeScan();
+    closeCapture();
   }
 
   function submitReport(e) {
@@ -737,6 +1182,7 @@
 
   function openScan() {
     closeReport();
+    closeCapture();
     refs.scanModal.classList.add('show');
     refs.scanModal.setAttribute('aria-hidden', 'false');
     refs.scrim.classList.add('show');
@@ -745,7 +1191,7 @@
   function closeScan() {
     refs.scanModal.classList.remove('show');
     refs.scanModal.setAttribute('aria-hidden', 'true');
-    if (!refs.reportDrawer.classList.contains('show')) refs.scrim.classList.remove('show');
+    if (!refs.reportDrawer.classList.contains('show') && !refs.captureModal.classList.contains('show')) refs.scrim.classList.remove('show');
   }
 
   function setScanFile(file) {

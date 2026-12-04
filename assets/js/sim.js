@@ -7,6 +7,7 @@
     drones: [],
     crews: [],
     hazards: [],
+    animals: [],
     logs: [],
     st: { time: 0, auto: true, selected: null, queueRev: 0, detailRev: 0, complete: false, completedAt: 0, reportSeq: 0 }
   };
@@ -14,6 +15,11 @@
 
   const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
   const kindFor = (triage) => triage === 'red' ? 'danger' : triage === 'amber' ? 'warn' : 'safe';
+  const windowFor = (triage) => SV.RESCUE_WINDOW[triage] || 0;
+  const fmtClock = (t) => {
+    const total = Math.max(0, Math.round(t || 0));
+    return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+  };
 
   function addLog(kind, title, text, sub) {
     world.logs.push({ kind, title, text, sub, time: st.time });
@@ -49,11 +55,42 @@
 
     world.survivors.length = 0;
     SV.SURVIVORS.forEach(src => {
-      world.survivors.push({ ...src, detected: false, rescued: false, assigned: null, detectedBy: null, detectedAt: 0 });
+      world.survivors.push({
+        ...src,
+        window: src.window || windowFor(src.triage),
+        deadline: 0,
+        overdue: false,
+        rescuedAt: 0,
+        onTime: null,
+        detected: false,
+        rescued: false,
+        assigned: null,
+        detectedBy: null,
+        detectedAt: 0
+      });
     });
 
     world.hazards.length = 0;
     SV.HAZARDS.forEach(src => world.hazards.push({ ...src, detected: false, detectedBy: null, detectedAt: 0 }));
+
+    world.animals.length = 0;
+    SV.ANIMALS.forEach(src => {
+      world.animals.push({
+        ...src,
+        window: src.window || SV.ANIMAL_WINDOW,
+        deadline: 0,
+        detected: false,
+        rescued: false,
+        missed: false,
+        status: 'hidden',
+        detectedAt: 0,
+        respondedAt: 0,
+        rescuedAt: 0,
+        onTime: null,
+        timer: 0,
+        detectedBy: null
+      });
+    });
 
     world.drones.length = 0;
     SV.FLEET.forEach(src => {
@@ -94,21 +131,26 @@
         s.detected = true;
         s.detectedBy = s.by;
         s.detectedAt = 0;
+        if (s.triage !== 'green') s.deadline = s.window;
+        const d = world.drones.find(x => x.name === s.by);
+        if (d) d.lastCapture = { survivorId: s.id, at: 0, mode: 'thermal' };
       }
     });
 
     addLog('info', 'FLEET LAUNCHED', '3 drones airborne · sectors A–C assigned', 'Launch from FOB-7 · 60 m AGL');
     addLog('info', 'EDGE LINK', 'On-device AI online · GPS lock', 'Offline mesh ready · 3 aircraft');
     addLog('safe', 'AI TRIAGE · SAFE', 'High Ground Camp — 12 pax', 'Satellite + field report · 99% confidence');
-    addLog('safe', 'AI TRIAGE · SAFE', 'Highway Ramp — 7 pax', 'Garuda-03 optics · 97% confidence');
-    addLog('danger', 'AI TRIAGE · CRITICAL', 'Primary School — 8 pax', 'Garuda-02 thermal · 99% confidence');
-    addLog('danger', 'AI TRIAGE · CRITICAL', 'Sector 4 Apartments — 3 pax', 'Garuda-01 thermal · 98% confidence');
+    addLog('safe', 'AI TRIAGE · SAFE', 'Highway Ramp — 7 pax', 'SAVIOUR-3 optics · 97% confidence');
+    addLog('danger', 'AI TRIAGE · CRITICAL', 'Primary School — 8 pax', 'SAVIOUR-2 thermal · 99% confidence');
+    addLog('danger', 'AI TRIAGE · CRITICAL', 'Sector 4 Apartments — 3 pax', 'SAVIOUR-1 thermal · 98% confidence');
   }
 
   function step(dt) {
     st.time += dt;
     moveDrones(dt);
     runDetection();
+    updateAnimals(dt);
+    tickRescueWindows();
     moveCrews(dt);
     autoAssign();
     checkComplete();
@@ -170,6 +212,9 @@
       for (const h of world.hazards) {
         if (!h.detected && distance(d, h) < SV.DETECT_R * 0.9) detectHazard(h, d);
       }
+      for (const a of world.animals) {
+        if (!a.detected && distance(d, a) < SV.DETECT_R * 0.82) detectAnimal(a, d);
+      }
     }
   }
 
@@ -177,13 +222,32 @@
     s.detected = true;
     s.detectedBy = d.name;
     s.detectedAt = st.time;
+    if (s.triage !== 'green') s.deadline = st.time + s.window;
+    d.lastCapture = { survivorId: s.id, at: st.time, mode: 'thermal' };
     addLog(
       kindFor(s.triage),
       'AI TRIAGE · ' + SV.TRIAGE_LABEL[s.triage].toUpperCase(),
       `${s.name} — ${s.pax} pax`,
-      `${d.name} · ${s.conf}% conf · ${s.sensor}`
+      `${d.name} · ${s.conf}% conf · ${s.sensor}` + (s.triage === 'green' ? '' : ` · ${Math.round(s.window)}s window`)
     );
     st.queueRev++;
+    st.detailRev++;
+  }
+
+  function detectAnimal(a, d) {
+    a.detected = true;
+    a.status = 'detected';
+    a.detectedBy = d.name;
+    a.detectedAt = st.time;
+    a.deadline = st.time + a.window;
+    addLog(
+      'warn',
+      'SIDE QUEST · ANIMAL',
+      `${a.name} — ${a.area}`,
+      `${d.name} · body-heat lock · ${Math.round(a.window)}s window`
+    );
+    st.queueRev++;
+    st.detailRev++;
   }
 
   function detectHazard(h, d) {
@@ -248,8 +312,15 @@
     const s = getSurvivor(c.target);
     if (s && !s.rescued) {
       s.rescued = true;
+      s.rescuedAt = st.time;
+      s.onTime = !s.overdue && s.deadline > 0 && st.time <= s.deadline;
       s.assigned = null;
-      addLog('safe', 'SURVIVOR RECOVERED', `${s.pax} pax extracted from ${s.name}`, `${c.name} · en route to FOB-7`);
+      addLog(
+        s.onTime ? 'safe' : 'warn',
+        s.onTime ? 'ON-TIME RECOVERY' : 'OVERDUE RECOVERY',
+        `${s.pax} pax extracted from ${s.name}`,
+        `${c.name} · ${s.onTime ? 'inside rescue window' : 'past rescue window'} · ${fmtClock(st.time - s.detectedAt)} elapsed`
+      );
       st.queueRev++;
       st.detailRev++;
     }
@@ -300,6 +371,73 @@
     }
   }
 
+  function tickRescueWindows() {
+    for (const s of world.survivors) {
+      if (!s.detected || s.rescued || s.triage === 'green' || s.overdue || !s.deadline) continue;
+      if (st.time >= s.deadline) {
+        s.overdue = true;
+        addLog('danger', 'RESCUE WINDOW LAPSED', `${s.name} — ${s.pax} pax`, 'Contact overdue · extraction remains top priority');
+        st.queueRev++;
+        st.detailRev++;
+      }
+    }
+  }
+
+  function updateAnimals(dt) {
+    for (const a of world.animals) {
+      if (!a.detected || a.rescued || a.missed) continue;
+      if (a.status === 'responding') {
+        a.timer -= dt;
+        if (a.timer <= 0) completeAnimalRescue(a);
+        continue;
+      }
+      if (st.auto && st.time - a.detectedAt > 4) {
+        rescueAnimal(a.id);
+        continue;
+      }
+      if (st.time >= a.deadline) {
+        a.missed = true;
+        a.status = 'missed';
+        addLog('danger', 'SIDE QUEST FAILED', `${a.name} — window lapsed`, `${a.area} · welfare team not dispatched in time`);
+        st.detailRev++;
+      }
+    }
+  }
+
+  function completeAnimalRescue(a) {
+    a.rescued = true;
+    a.status = 'rescued';
+    a.rescuedAt = st.time;
+    a.onTime = st.time <= a.deadline;
+    addLog('safe', 'ANIMAL RESCUED', `${a.name} — safe`, `${a.area} · ${a.onTime ? 'inside' : 'past'} rescue window`);
+    st.detailRev++;
+  }
+
+  function rescueAnimal(id) {
+    const a = getAnimal(id);
+    if (!a || !a.detected || a.rescued || a.missed || a.status === 'responding') return false;
+    a.status = 'responding';
+    a.timer = 5;
+    a.respondedAt = st.time;
+    addLog('info', 'WELFARE DISPATCHED', a.name, `${a.area} · rescue team inbound`);
+    st.detailRev++;
+    return true;
+  }
+
+  function getAnimal(id) {
+    return world.animals.find(a => a.id === id) || null;
+  }
+
+  function getAnimalRemaining(a) {
+    if (!a || !a.detected || a.rescued || a.missed) return null;
+    return Math.max(0, a.deadline - st.time);
+  }
+
+  function getRescueRemaining(s) {
+    if (!s || !s.detected || s.rescued || s.triage === 'green' || !s.deadline) return null;
+    return Math.max(0, s.deadline - st.time);
+  }
+
   function checkComplete() {
     if (st.complete) return;
     const allDetected = world.survivors.every(s => s.detected);
@@ -312,7 +450,14 @@
     const recovered = world.survivors.filter(s => s.rescued);
     const pax = recovered.reduce((n, s) => n + s.pax, 0);
     const safePax = world.survivors.filter(s => s.triage === 'green').reduce((n, s) => n + s.pax, 0);
-    addLog('safe', 'SECTOR 7 CLEAR', `${pax} people recovered · ${safePax} safe`, 'All contacts classified · no open extractions');
+    const onTime = recovered.filter(s => s.onTime).length;
+    const animals = world.animals.filter(a => a.rescued).length;
+    addLog(
+      'safe',
+      'SECTOR 7 CLEAR',
+      `${pax} people recovered · ${safePax} safe`,
+      `${onTime}/${recovered.length} inside rescue window · ${animals} animals rescued`
+    );
     st.queueRev++;
     st.detailRev++;
   }
@@ -332,6 +477,7 @@
 
   /* Add a contact from a civilian report or an image scan. */
   function addContact(data) {
+    const window = data.window || windowFor(data.triage);
     const s = {
       id: 'r' + (++st.reportSeq),
       kind: 'report',
@@ -341,6 +487,11 @@
       rescued: false,
       assigned: null,
       detectedAt: st.time,
+      window,
+      deadline: data.triage === 'green' ? 0 : st.time + window,
+      overdue: false,
+      rescuedAt: 0,
+      onTime: null,
       preset: false,
       ...data
     };
@@ -393,6 +544,11 @@
     getCrewFor,
     dispatchTo,
     pickReportSite,
-    addContact
+    addContact,
+    getAnimal,
+    getAnimalRemaining,
+    getRescueRemaining,
+    rescueAnimal,
+    windowFor
   };
 })(window.SV);

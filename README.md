@@ -35,15 +35,19 @@ Works in current Chrome, Edge, Firefox and Safari. Fonts are vendored locally in
 ## What's on screen
 
 - **Mission header** — live simulated clock, mission identity, pause, speed, reset, plus **Report emergency** and **Scan image** actions.
-- **Air fleet** — three drones with sector, altitude, battery and live state.
+- **Air fleet** — `SAVIOUR-1 FALCON`, `SAVIOUR-2 KESTREL` and `SAVIOUR-3 OSPREY`, each with live sector, altitude, speed, signal, battery percentage and thermal/RGB sensor state.
+- **Sensor feed** — select a drone to view its last body-heat lock in Thermal or RGB, then open the full capture.
+- **Capture viewer** — side-by-side thermal body-heat and RGB surroundings frames, plus contact, drone, confidence and rescue-window metadata.
 - **Field teams** — two rescue crews with destination, ETA and progress.
-- **Tactical map** — flood extent, high ground, river, city blocks, landmark buildings, drone sectors, flight paths, hazards and live units.
-- **AI triage queue** — contacts sorted critical → stable → safe, with confidence and assignment status.
-- **Activity log** — detections, hazards, dispatch orders and extractions.
-- **Detail card** — click any survivor marker or queue row for confidence, people count, ETA and a dispatch action.
+- **Tactical map** — flood extent, high ground, river, city blocks, landmark buildings, drone sectors, flight paths, hazards, animal side quests and live units.
+- **AI triage queue** — contacts sorted critical → stable → safe, with confidence, assignment status and a live rescue countdown.
+- **Rescue windows** — every person contact must be extracted inside a countdown; on-time and overdue recoveries are tracked.
+- **Animal rescue side quests** — four optional animal rescues with their own timers. Dispatch the welfare team before the window closes.
+- **Activity log** — detections, hazards, dispatch orders, animal rescues and extractions.
+- **Detail card** — click any survivor marker or queue row for confidence, people count, ETA, rescue window and a dispatch or capture action.
 - **Civilian reports** — a resident report joins the live queue immediately and is placed on the map.
 - **Image scan** — drop an RGB/thermal frame, get an on-device CV assessment and add the detected contact.
-- **Mission complete** — once every contact is classified and all non-green sites are cleared.
+- **Mission complete** — once every contact is classified and all non-green sites are cleared, with a summary of on-time rescues and animals saved.
 
 ---
 
@@ -57,6 +61,8 @@ Works in current Chrome, Edge, Firefox and Safari. Fonts are vendored locally in
 
 The AI queue always priorities red contacts. Ambers only move once every critical site has been recovered, so the rescue order stays honest.
 
+Each contact also starts a **rescue window** when it is detected — 70 s for critical, 105 s for stable. The queue, detail card, map header and capture viewer all show the live countdown. Recoveries inside the window count as **on time**; a lapsed window marks the contact **overdue** and is reported in the mission summary.
+
 ---
 
 ## Controls
@@ -67,7 +73,11 @@ The AI queue always priorities red contacts. Ambers only move once every critica
 | Change speed | `1×` / `2×` / `4×` button |
 | Reset mission | reset icon or `R` |
 | Inspect a contact | Click a survivor marker or a queue row |
+| Inspect a drone | Click a row in **Air fleet** |
+| Switch sensor view | **Thermal** / **RGB** chips under the sensor feed |
+| Open a capture | **Open capture** in the sensor feed or **Capture** on a contact |
 | Dispatch manually | Open an unassigned amber contact and press **Dispatch nearest team** |
+| Rescue an animal | Press **Rescue** on a detected side quest |
 | Close detail card | `Esc` or click empty map |
 | Toggle layers | Flood / Flight paths / Sector grid / Hazards chips |
 | Autonomous dispatch | Switch in the left panel |
@@ -114,11 +124,13 @@ Projects/SAVIOUR/
 **Simulation model**
 
 - Each drone follows a generated lawnmower route across its assigned sector.
-- A survivor or hazard is detected when a drone comes within its sensor radius.
-- Detection logs the contact, populates the AI triage queue and colours the marker by severity.
+- A survivor, hazard or animal is detected when a drone comes within its sensor radius.
+- Detection logs the contact, stores a thermal/RGB capture on the drone and populates the AI triage queue.
+- Every person contact starts a rescue window; the clock counts down until the crew completes the extraction.
 - Autonomous dispatch assigns the nearest idle crew to red contacts first; ambers follow after the critical phase.
 - Civilian reports and image-scan contacts enter the same queue and compete for the same crews.
 - Crews travel to the site, spend a short recovery dwell, then return to base and become available again.
+- Animals are a separate side quest: once located, the welfare team can be dispatched before their timer lapses.
 - Mission completes when every contact has been classified and every non-green site has been recovered.
 
 **Map**

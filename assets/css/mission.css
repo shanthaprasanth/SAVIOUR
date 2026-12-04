@@ -20,6 +20,9 @@
 .map-title{display:flex;align-items:center;gap:7px;font-size:11.5px;font-weight:500;color:var(--ink-2);min-width:0;overflow:hidden;text-overflow:ellipsis}
 .map-meta{display:flex;align-items:center;gap:14px;font-family:var(--mono);font-size:9.5px;color:var(--faint);flex:0 0 auto}
 #cursor-coords{min-width:146px;text-align:right;color:var(--muted)}
+.next-window{color:var(--teal);font-weight:500;font-variant-numeric:tabular-nums}
+.next-window.warn{color:var(--amber)}
+.next-window.danger{color:var(--red)}
 
 .map-stage{position:relative;flex:1;min-height:0;overflow:hidden;background:#f1f0ea}
 #map{display:block;width:100%;height:100%;position:relative;z-index:1;cursor:crosshair}
@@ -80,6 +83,19 @@ kbd{
 .scale-line{width:84px;height:5px;border:1px solid var(--muted);border-top:0;position:relative}
 .scale-line::before{content:'';position:absolute;left:50%;top:0;bottom:0;width:1px;background:var(--muted)}
 
+/* ---------- sensor feed ---------- */
+
+.sensor-panel{flex:0 0 auto}
+.sensor-view{position:relative;height:126px;background:#0a1424;overflow:hidden}
+.sensor-view svg{display:block;width:100%;height:100%}
+.sensor-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 12px;border-top:1px solid var(--line)}
+.sensor-info{min-width:0}
+.sensor-info b{display:block;font-family:var(--mono);font-size:10.5px;font-weight:600;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sensor-info span{display:block;font-size:9.5px;color:var(--muted);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sensor-modes{display:flex;gap:6px;padding:0 12px 11px}
+.sensor-modes .chip{height:23px;font-size:9.5px}
+.sensor-modes .chip.on{background:var(--teal-soft);border-color:#bfe0d9;color:var(--teal)}
+
 /* ---------- detail card ---------- */
 
 .detail{
@@ -104,12 +120,16 @@ kbd{
 .detail h3{margin:8px 0 2px;font-size:14px;font-weight:600;letter-spacing:-.01em;color:var(--ink);line-height:1.25}
 .detail .addr{font-size:10.5px;color:var(--muted)}
 .detail .note{font-size:11px;line-height:1.5;color:var(--ink-2);margin:9px 0;padding-top:8px;border-top:1px solid var(--line)}
-.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:9px}
-.metrics div{background:var(--surface-2);border:1px solid var(--line);border-radius:6px;padding:6px 7px}
-.metrics b{display:block;font-family:var(--mono);font-size:12px;font-weight:500;color:var(--ink);white-space:nowrap}
+.metrics{display:grid;grid-template-columns:repeat(2,1fr);gap:6px;margin-bottom:9px}
+.metrics div{background:var(--surface-2);border:1px solid var(--line);border-radius:6px;padding:6px 7px;min-width:0}
+.metrics b{display:block;font-family:var(--mono);font-size:12px;font-weight:500;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .metrics span{display:block;font-size:9px;color:var(--faint);margin-top:2px}
-.detail-actions{display:flex}
-.detail-actions .btn{flex:1;height:29px;font-size:10.5px}
+.metrics b.warn{color:var(--amber)}
+.metrics b.danger,.metrics b.overdue{color:var(--red)}
+.detail-actions{display:flex;gap:6px}
+.detail-actions .btn{height:29px;font-size:10.5px}
+.detail-actions .btn.primary{flex:1}
+.detail-actions .btn:not(.primary){flex:0 0 auto;padding:0 10px}
 .detail-foot{margin:8px 0 0;font-size:9px;color:var(--faint)}
 .detail-close{
   position:absolute;top:6px;right:7px;
@@ -141,7 +161,7 @@ kbd{
 .complete-kicker i{width:6px;height:6px;border-radius:50%;background:var(--green)}
 .complete-card h2{margin:9px 0 5px;font-size:24px;font-weight:600;letter-spacing:-.02em;color:var(--ink)}
 .complete-copy{margin:0;font-size:11.5px;line-height:1.5;color:var(--muted)}
-.complete-metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:1px;background:var(--line);border:1px solid var(--line);border-radius:8px;overflow:hidden;margin:16px 0 15px}
+.complete-metrics{display:grid;grid-template-columns:repeat(2,1fr);gap:1px;background:var(--line);border:1px solid var(--line);border-radius:8px;overflow:hidden;margin:16px 0 15px}
 .complete-metrics div{background:var(--surface-2);padding:10px 6px}
 .complete-metrics b{display:block;font-family:var(--mono);font-size:15px;font-weight:500;color:var(--ink);white-space:nowrap}
 .complete-metrics span{display:block;margin-top:3px;font-size:9px;color:var(--muted)}
@@ -218,6 +238,30 @@ kbd{
   fill:#17181b;stroke:#f1f0ea;stroke-width:3px;paint-order:stroke;
 }
 
+/* animals — side quest markers */
+.animal{pointer-events:none}
+.animal .animal-inner{opacity:0;transition:opacity .3s}
+.animal.detected .animal-inner{opacity:1}
+.animal .animal-halo{fill:var(--amber);fill-opacity:.12;stroke:var(--amber);stroke-opacity:.5;stroke-width:1}
+.animal .paw{fill:#fff;stroke:var(--amber);stroke-width:1.1}
+.animal .animal-tag{
+  font-family:var(--mono);font-size:7.5px;font-weight:600;letter-spacing:.05em;
+  fill:#17181b;stroke:#f1f0ea;stroke-width:3px;paint-order:stroke;
+}
+.animal .animal-timer{
+  font-family:var(--mono);font-size:8px;font-weight:600;
+  fill:var(--teal);stroke:#f1f0ea;stroke-width:3px;paint-order:stroke;
+  font-variant-numeric:tabular-nums;
+}
+.animal .animal-timer.warn{fill:var(--amber)}
+.animal .animal-timer.danger{fill:var(--red)}
+.animal.rescued .paw{fill:var(--green);stroke:#fff}
+.animal.rescued .animal-halo{fill:var(--green);stroke:var(--green);fill-opacity:.08;stroke-opacity:.3}
+.animal.rescued .animal-timer{fill:var(--green)}
+.animal.missed .paw{fill:var(--red);stroke:#fff}
+.animal.missed .animal-halo{fill:var(--red);stroke:var(--red);fill-opacity:.08;stroke-opacity:.3}
+.animal.missed .animal-timer{fill:var(--red)}
+
 /* effects */
 .fx-ping{
   transform-box:fill-box;transform-origin:center;
@@ -238,7 +282,7 @@ kbd{
   .hint{display:none}
 }
 @media (max-width:1100px){
-  .map-meta span:first-child,.map-meta span:nth-child(2){display:none}
+  .map-meta span:nth-child(2),.map-meta span:nth-child(3){display:none}
   #cursor-coords{min-width:0}
   .detail{width:266px}
 }

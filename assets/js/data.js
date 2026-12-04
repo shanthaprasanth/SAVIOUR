@@ -11,6 +11,11 @@ window.SV = window.SV || {};
   SV.CREW_SPEED = 122;
   SV.RECOVER_TIME = 1.8;
 
+  /* Seconds a contact stays viable after detection. Red contacts are the
+     tightest; green contacts need no extraction so have no window. */
+  SV.RESCUE_WINDOW = { red: 70, amber: 105, green: 0 };
+  SV.ANIMAL_WINDOW = 75;
+
   SV.COLORS = { red: '#dc2626', amber: '#d97706', green: '#059669' };
   SV.TRIAGE_LABEL = { red: 'Critical', amber: 'Stable', green: 'Safe' };
   SV.PRIORITY = { red: 0, amber: 1, green: 2 };
@@ -38,9 +43,9 @@ window.SV = window.SV || {};
 
   /* preset: confirmed by the pre-mission satellite pass */
   SV.SURVIVORS = [
-    { id:'s1',  x:648,  y:402, kind:'rect',    w:88, h:60, triage:'red',   pax:3,  name:'Sector 4 Apartments', short:'APT C-12',    area:'Block C-12 · rooftop',        conf:98, sensor:'Thermal + RGB',      preset:true,  by:'GARUDA-01',
+    { id:'s1',  x:648,  y:402, kind:'rect',    w:88, h:60, triage:'red',   pax:3,  name:'Sector 4 Apartments', short:'APT C-12',    area:'Block C-12 · rooftop',        conf:98, sensor:'Thermal + RGB',      preset:true,  by:'SAVIOUR-1',
       note:'Two adults and a child on the roof. Water is at second-floor level and rising about 0.3 m per hour.' },
-    { id:'s2',  x:792,  y:506, kind:'rect',    w:96, h:62, triage:'red',   pax:8,  name:'Primary School',      short:'SCHOOL D-4',  area:'Block D-4 · roof',            conf:99, sensor:'Thermal + acoustic', preset:true,  by:'GARUDA-02',
+    { id:'s2',  x:792,  y:506, kind:'rect',    w:96, h:62, triage:'red',   pax:8,  name:'Primary School',      short:'SCHOOL D-4',  area:'Block D-4 · roof',            conf:99, sensor:'Thermal + acoustic', preset:true,  by:'SAVIOUR-2',
       note:'Six children and two teachers trapped on the roof. The stairwell is fully submerged.' },
     { id:'s3',  x:548,  y:624, kind:'rect',    w:78, h:52, triage:'amber', pax:4,  name:'Riverside Market',    short:'MARKET B-8',  area:'Block B-8 · awning',          conf:94, sensor:'RGB + acoustic',      preset:false, by:null,
       note:'Family of four sheltering under the market awning. One diabetic, supplies running low.' },
@@ -58,7 +63,7 @@ window.SV = window.SV || {};
       note:'Family of four on dry temple steps. No medical need, but cut off by floodwater.' },
     { id:'s10', x:868,  y:690, kind:'canopy',  w:76, h:48, triage:'red',   pax:2,  name:'Petrol Pump',         short:'PETROL PUMP', area:'Block F-7 · canopy',          conf:96, sensor:'Thermal + RGB',       preset:false, by:null,
       note:'Two adults on the fuel-station canopy. Strong current and floating debris below.' },
-    { id:'s11', x:1122, y:438, kind:'ramp',    w:0,  h:0,  triage:'green', pax:7,  name:'Highway Ramp',        short:'HIGHWAY RAMP',area:'NH-9 · elevated 8 m',          conf:97, sensor:'RGB + satellite',     preset:true,  by:'GARUDA-03',
+    { id:'s11', x:1122, y:438, kind:'ramp',    w:0,  h:0,  triage:'green', pax:7,  name:'Highway Ramp',        short:'HIGHWAY RAMP',area:'NH-9 · elevated 8 m',          conf:97, sensor:'RGB + satellite',     preset:true,  by:'SAVIOUR-3',
       note:'Group of seven on the elevated highway ramp. Dry and safe; low on drinking water.' },
     { id:'s12', x:598,  y:306, kind:'tank',    w:0,  h:0,  triage:'amber', pax:1,  name:'Rooftop Tank',        short:'ROOF TANK',   area:'Block B-3 · water tank',      conf:93, sensor:'Thermal',             preset:false, by:null,
       note:'One adult exposed on a rooftop tank. Mild dehydration, stable condition.' },
@@ -89,12 +94,20 @@ window.SV = window.SV || {};
   ];
 
   SV.FLEET = [
-    { id:'g1', name:'GARUDA-01', short:'G1', color:'#1d4ed8', alt:48, speedLabel:'62 km/h',
+    { id:'g1', name:'SAVIOUR-1', callsign:'FALCON', short:'S1', color:'#2563eb', alt:48, speed:62, speedLabel:'62 km/h', signal:98, sensors:'Thermal + RGB',
       sector:{ id:'A', x:392, y:300, w:340, h:334 }, pad:{ x:1158, y:862 }, battery:86 },
-    { id:'g2', name:'GARUDA-02', short:'G2', color:'#7c3aed', alt:60, speedLabel:'58 km/h',
+    { id:'g2', name:'SAVIOUR-2', callsign:'KESTREL', short:'S2', color:'#7c3aed', alt:60, speed:58, speedLabel:'58 km/h', signal:96, sensors:'Thermal + RGB',
       sector:{ id:'B', x:756, y:246, w:370, h:312 }, pad:{ x:1190, y:884 }, battery:92 },
-    { id:'g3', name:'GARUDA-03', short:'G3', color:'#0f766e', alt:55, speedLabel:'60 km/h',
+    { id:'g3', name:'SAVIOUR-3', callsign:'OSPREY', short:'S3', color:'#0f766e', alt:55, speed:60, speedLabel:'60 km/h', signal:94, sensors:'Thermal + RGB',
       sector:{ id:'C', x:736, y:604, w:344, h:290 }, pad:{ x:1222, y:862 }, battery:79 }
+  ];
+
+  /* Animal welfare side quests — optional rescues with their own countdown. */
+  SV.ANIMALS = [
+    { id:'an1', x:560, y:438, species:'dog',      name:'Trapped dog',        area:'Block C-12 · apartment roof', window:75 },
+    { id:'an2', x:902, y:372, species:'cat',      name:'Cat in flooded lane', area:'Block E-3 · school lane',    window:80 },
+    { id:'an3', x:824, y:792, species:'livestock', name:'Stranded livestock', area:'South fields · barn',        window:90 },
+    { id:'an4', x:1004, y:668, species:'bird',    name:'Grounded bird',      area:'Block G-8 · fuel depot',     window:70 }
   ];
 
   SV.CREWS = [

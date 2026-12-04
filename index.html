@@ -57,6 +57,22 @@
         <div class="list" id="fleet-list"></div>
       </section>
 
+      <section class="panel sensor-panel">
+        <header class="panel-head">
+          <h2>Sensor feed</h2>
+          <span class="meta"><i class="live"></i><span id="sensor-mode-label">Thermal</span></span>
+        </header>
+        <div class="sensor-view" id="sensor-view"></div>
+        <div class="sensor-bar">
+          <div class="sensor-info" id="sensor-info">Select a drone to inspect its last capture.</div>
+          <button class="btn tiny" id="capture-open">Open capture</button>
+        </div>
+        <div class="sensor-modes" id="sensor-modes">
+          <button class="chip on" data-mode="thermal">Thermal</button>
+          <button class="chip" data-mode="rgb">RGB</button>
+        </div>
+      </section>
+
       <section class="panel">
         <header class="panel-head">
           <h2>Field teams</h2>
@@ -70,6 +86,7 @@
           <div class="stat"><b id="stat-detected">0</b><span>Detected</span></div>
           <div class="stat red"><b id="stat-critical">0</b><span>Critical</span></div>
           <div class="stat green"><b id="stat-rescued">0</b><span>Recovered</span></div>
+          <div class="stat teal"><b id="stat-ontime">0</b><span>On time</span></div>
         </div>
       </section>
 
@@ -95,6 +112,7 @@
       <div class="map-toolbar">
         <div class="map-title"><i class="live"></i>Sector 7 <span class="sep">·</span> Jalpur floodplain</div>
         <div class="map-meta">
+          <span class="next-window" id="next-window">Next window —</span>
           <span>GPS lock</span>
           <span>Uplink 98%</span>
           <span id="cursor-coords">23.4400 N / 85.3100 E</span>
@@ -115,6 +133,7 @@
           <g id="g-paths"></g>
           <g id="g-links"></g>
           <g id="g-hazards"></g>
+          <g id="g-animals"></g>
           <g id="g-crews"></g>
           <g id="g-drones"></g>
           <g id="g-survivors"></g>
@@ -143,7 +162,8 @@
             <p class="complete-copy" id="complete-copy">All contacts classified.</p>
             <div class="complete-metrics">
               <div><b id="complete-pax">0</b><span>People recovered</span></div>
-              <div><b id="complete-safe">0</b><span>Safe on high ground</span></div>
+              <div><b id="complete-on-time">0</b><span>On-time rescues</span></div>
+              <div><b id="complete-animals">0</b><span>Animals rescued</span></div>
               <div><b id="complete-time">T+00:00</b><span>Mission time</span></div>
             </div>
             <button class="btn primary" id="complete-reset">Run new sweep</button>
@@ -197,6 +217,15 @@
         <span class="badge">Limited</span>
       </div>
     </div>
+  </section>
+
+  <!-- ANIMAL RESCUE SIDE QUESTS -->
+  <section class="panel animal-panel">
+    <header class="panel-head">
+      <h2>Side quests · Animal rescue</h2>
+      <span class="meta" id="animal-count">0 / 4 rescued</span>
+    </header>
+    <div class="animal-list" id="animal-list"></div>
   </section>
 
   <!-- TRIAGE QUEUE -->
@@ -299,6 +328,32 @@
       <button class="btn" id="scan-analyze" disabled>Analyse image</button>
       <button class="btn primary" id="scan-add" disabled>Add detected contact</button>
     </footer>
+  </div>
+</div>
+
+<div class="modal capture-modal" id="capture-modal" aria-hidden="true">
+  <div class="modal-card capture-card" role="dialog" aria-modal="true" aria-labelledby="capture-title">
+    <header class="drawer-head">
+      <div>
+        <h2 id="capture-title">Sensor capture</h2>
+        <p>Thermal body-heat and RGB surroundings, captured on the drone.</p>
+      </div>
+      <button class="btn icon" data-close="capture" aria-label="Close">
+        <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+      </button>
+    </header>
+
+    <div class="capture-grid">
+      <figure class="capture-pane">
+        <figcaption>RGB · surroundings</figcaption>
+        <div class="capture-img" id="capture-rgb"></div>
+      </figure>
+      <figure class="capture-pane">
+        <figcaption>Thermal · body heat</figcaption>
+        <div class="capture-img" id="capture-thermal"></div>
+      </figure>
+    </div>
+    <div class="capture-meta" id="capture-meta"></div>
   </div>
 </div>
 
