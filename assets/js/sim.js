@@ -111,7 +111,7 @@
     });
 
     world.crews.length = 0;
-    SV.CREWS.forEach(src => {
+    SV.CREWS.forEach((src, i) => {
       world.crews.push({
         ...src,
         pad: { ...src.pad },
@@ -119,9 +119,24 @@
         x: src.pad.x,
         y: src.pad.y,
         target: null,
+        animalTarget: null,
+        job: 'rescue',
         timer: 0,
-        heading: 0,
-        startDist: 0
+        heading: -90,
+        speed: 0,
+        turnRate: 0,
+        startDist: 0,
+        route: null,
+        routeIdx: 0,
+        routeGoal: null,
+        stuckT: 0,
+        wake: [],
+        wakeClock: 0,
+        bob: (i * 1.7) % (Math.PI * 2),
+        onWater: true,
+        recovered: null,
+        trips: 0,
+        patients: 0
       });
     });
 
@@ -137,8 +152,9 @@
       }
     });
 
-    addLog('info', 'FLEET LAUNCHED', '3 drones airborne · sectors A–C assigned', 'Launch from FOB-7 · 60 m AGL');
-    addLog('info', 'EDGE LINK', 'On-device AI online · GPS lock', 'Offline mesh ready · 3 aircraft');
+    addLog('info', 'FLEET LAUNCHED', `${world.drones.length} drones airborne · sectors A–F assigned`, 'Launch from FOB-7 · 60 m AGL');
+    addLog('info', 'LIFESAVER BOATS', `${world.crews.length} surface boats on station`, `${world.crews.filter(c => c.role !== 'welfare').length} rescue hulls + ${world.crews.filter(c => c.role === 'welfare').length} welfare launches · FOB-7 harbour`);
+    addLog('info', 'EDGE LINK', 'On-device AI online · GPS lock', `Offline mesh ready · ${world.drones.length} aircraft`);
     addLog('safe', 'AI TRIAGE · SAFE', 'High Ground Camp — 12 pax', 'Satellite + field report · 99% confidence');
     addLog('safe', 'AI TRIAGE · SAFE', 'Highway Ramp — 7 pax', 'SAVIOUR-3 optics · 97% confidence');
     addLog('danger', 'AI TRIAGE · CRITICAL', 'Primary School — 8 pax', 'SAVIOUR-2 thermal · 99% confidence');
@@ -264,49 +280,220 @@
 
   function moveCrews(dt) {
     for (const c of world.crews) {
+      c.onWater = isWater(c.x, c.y);
+
+      const animal = c.job === 'animal' && c.animalTarget ? getAnimal(c.animalTarget) : null;
+      const survivor = c.job !== 'animal' && c.target ? getSurvivor(c.target) : null;
+      const target = c.job === 'animal' ? animal : survivor;
+
       if (c.state === 'enroute') {
-        const s = getSurvivor(c.target);
-        if (!s) {
+        if (!target) {
           c.state = 'returning';
           c.target = null;
+          c.animalTarget = null;
+          c.job = 'rescue';
+          c.route = null;
           continue;
         }
-        const dx = s.x - c.x, dy = s.y - c.y;
-        const len = Math.hypot(dx, dy);
-        const targetHeading = Math.atan2(dy, dx) * 180 / Math.PI;
-        if (len <= SV.CREW_SPEED * dt) {
-          c.x = s.x;
-          c.y = s.y;
-          c.heading = targetHeading;
+        if (!c.route) planRoute(c, target.x, target.y, animal ? null : target.id);
+        if (navigateTo(c, dt)) {
           c.state = 'recovering';
-          c.timer = SV.RECOVER_TIME;
-          addLog('warn', 'TEAM ON SCENE', `${c.name} reached ${s.name}`, `Extraction in progress · ${s.pax} pax`);
+          c.timer = animal ? SV.ANIMAL_RECOVER_TIME : SV.RECOVER_TIME;
+          if (animal) {
+            addLog('warn', 'WELFARE BOAT ON SCENE', `${c.name} reached ${animal.name}`, `${animal.area} · recovery in progress`);
+          } else {
+            addLog('warn', 'BOAT ON SCENE', `${c.name} reached ${survivor.name}`, `Extraction in progress · ${survivor.pax} pax`);
+          }
           st.detailRev++;
-        } else {
-          c.x += (dx / len) * SV.CREW_SPEED * dt;
-          c.y += (dy / len) * SV.CREW_SPEED * dt;
-          c.heading = targetHeading;
         }
       } else if (c.state === 'recovering') {
+        c.speed *= Math.max(0, 1 - dt * 5);
         c.timer -= dt;
-        if (c.timer <= 0) completeRescue(c);
+        if (c.timer <= 0) {
+          if (c.job === 'animal') completeAnimalRescue(animal, c);
+          else completeRescue(c);
+        }
       } else if (c.state === 'returning') {
-        const dx = c.pad.x - c.x, dy = c.pad.y - c.y;
-        const len = Math.hypot(dx, dy);
-        if (len <= SV.CREW_SPEED * dt) {
-          c.x = c.pad.x;
-          c.y = c.pad.y;
+        if (!c.route) planRoute(c, c.pad.x, c.pad.y, null);
+        if (navigateTo(c, dt)) {
           c.state = 'idle';
           c.target = null;
+          c.animalTarget = null;
+          c.job = 'rescue';
           c.startDist = 0;
-        } else {
-          c.x += (dx / len) * SV.CREW_SPEED * dt;
-          c.y += (dy / len) * SV.CREW_SPEED * dt;
-          c.heading = Math.atan2(dy, dx) * 180 / Math.PI;
+          c.speed = 0;
+          c.patients = 0;
+          c.route = null;
         }
+      } else {
+        // Moored: settle, engines idle.
+        c.speed += (0 - c.speed) * Math.min(1, dt * 4);
+        c.turnRate *= Math.max(0, 1 - dt * 6);
       }
+
+      updateWake(c, dt);
     }
   }
+
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const rad = (d) => d * Math.PI / 180;
+  const normAngle = (a) => {
+    while (a > 180) a -= 360;
+    while (a < -180) a += 360;
+    return a;
+  };
+  const normHeading = (a) => ((a % 360) + 360) % 360;
+
+  /* The floodplain, FOB harbour and carved canals — where boats bob, throw a
+     wake and run at full speed. Off the water they throttle back. */
+  function isWater(x, y) {
+    if (SV.isWaterAt) return SV.isWaterAt(x, y);
+    return false;
+  }
+
+  function updateWake(c, dt) {
+    for (let i = c.wake.length - 1; i >= 0; i--) {
+      c.wake[i].life -= dt * 0.55;
+      if (c.wake[i].life <= 0) c.wake.splice(i, 1);
+    }
+    if (c.speed < 18) return;
+    c.wakeClock += dt;
+    if (c.wakeClock < 0.05) return;
+    c.wakeClock = 0;
+    const h = rad(c.heading);
+    c.wake.push({
+      x: c.x - Math.cos(h) * 13,
+      y: c.y - Math.sin(h) * 13,
+      heading: c.heading,
+      life: 1
+    });
+    if (c.wake.length > 34) c.wake.shift();
+  }
+
+  /* Turn-limited steering with acceleration. Small distances are handled
+     directly so a boat can never get stuck circling a contact. A collision
+     guard keeps the hull out of building footprints even during a wide turn. */
+  const HULL_RADIUS = 7;
+
+  function hullBlockedAt(x, y) {
+    if (!SV.nav) return false;
+    return SV.nav.isBlocked(x, y, HULL_RADIUS);
+  }
+
+  function moveHull(c, nx, ny) {
+    const curBlocked = hullBlockedAt(c.x, c.y);
+    if (!hullBlockedAt(nx, ny) || curBlocked) {
+      c.x = nx;
+      c.y = ny;
+      return true;
+    }
+    // Blocked head-on: slide along the clear axis instead of stopping dead.
+    // This lets the hull round a corner when it carries a little too much
+    // speed, without ever entering the footprint.
+    if (!hullBlockedAt(nx, c.y)) {
+      c.x = nx;
+      c.speed *= 0.55;
+      return true;
+    }
+    if (!hullBlockedAt(c.x, ny)) {
+      c.y = ny;
+      c.speed *= 0.55;
+      return true;
+    }
+    c.speed *= 0.2;
+    return false;
+  }
+
+  function steerBoat(c, tx, ty, dt) {
+    const dx = tx - c.x, dy = ty - c.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist < 1e-4) { c.speed = 0; return true; }
+    const desired = Math.atan2(dy, dx) * 180 / Math.PI;
+    const cruise = SV.CREW_SPEED * (c.onWater ? 1 : 0.72);
+    const accel = SV.BOAT_ACCEL * dt;
+
+    if (dist < 30) {
+      c.heading = desired;
+      const step = Math.min(Math.max(c.speed, cruise * 0.35) * dt, dist);
+      moveHull(c, c.x + (dx / dist) * step, c.y + (dy / dist) * step);
+      c.speed = Math.max(c.speed, cruise * 0.45);
+      return dist <= step + 3;
+    }
+
+    const diff = normAngle(desired - c.heading);
+    const maxSpeed = cruise;
+    const maxTurn = SV.BOAT_TURN_RATE * dt;
+    const turn = clamp(diff, -maxTurn, maxTurn);
+    c.heading = normHeading(c.heading + turn);
+    c.turnRate = turn / Math.max(dt, 1e-3);
+    c.speed += clamp(maxSpeed - c.speed, -accel * 1.8, accel);
+
+    const h = rad(c.heading);
+    moveHull(c, c.x + Math.cos(h) * c.speed * dt, c.y + Math.sin(h) * c.speed * dt);
+    return false;
+  }
+
+  /* Plan a building-avoiding route once per trip. The target is either an
+     animal's position or a clear approach point beside the rescue site. */
+  function planRoute(c, gx, gy, siteId) {
+    if (!SV.nav) {
+      c.route = [{ x: gx, y: gy }];
+      c.routeIdx = 0;
+      c.routeGoal = { x: gx, y: gy };
+      return;
+    }
+    const site = siteId ? getSurvivor(siteId) : null;
+    const goal = site ? SV.nav.findApproach(site, c) : { x: gx, y: gy };
+    c.routeGoal = goal;
+    c.route = SV.nav.findPath({ x: c.x, y: c.y }, goal);
+    c.routeIdx = c.route.length > 1 ? 1 : 0;
+    c.stuckT = 0;
+  }
+
+  /* Follow the cached waypoints. Before each step we skip ahead to any
+     waypoint the hull can actually see at full clearance, so the boat never
+     cuts a corner into a building. No pathfinding happens per frame. */
+  function navigateTo(c, dt) {
+    const path = c.route;
+    if (!path || !path.length) return true;
+
+    const last = path.length - 1;
+    if (SV.nav) {
+      while (c.routeIdx < last &&
+             SV.nav.lineClear(c.x, c.y, path[c.routeIdx + 1].x, path[c.routeIdx + 1].y, HULL_RADIUS + 2)) {
+        c.routeIdx++;
+      }
+    }
+
+    const idx = Math.min(c.routeIdx, last);
+    const wp = path[idx];
+    const px = c.x, py = c.y;
+    steerBoat(c, wp.x, wp.y, dt);
+    const moved = Math.hypot(c.x - px, c.y - py);
+    const dist = Math.hypot(wp.x - c.x, wp.y - c.y);
+
+    // Wedged against a wall (usually a wide turn)? Drop the route so the next
+    // tick replans from the current position, then let the hull slide clear.
+    c.stuckT = moved < 0.35 ? (c.stuckT || 0) + dt : 0;
+    if (c.stuckT > 0.7) {
+      c.stuckT = 0;
+      c.route = null;
+      c.speed *= 0.4;
+      return false;
+    }
+
+    const tolerance = idx === last ? 30 : 8;
+    if (dist < tolerance) {
+      c.routeIdx++;
+      if (c.routeIdx >= path.length) {
+        c.route = null;
+        c.speed *= 0.55;
+        return true;
+      }
+    }
+    return false;
+  }
+
 
   function completeRescue(c) {
     const s = getSurvivor(c.target);
@@ -315,6 +502,8 @@
       s.rescuedAt = st.time;
       s.onTime = !s.overdue && s.deadline > 0 && st.time <= s.deadline;
       s.assigned = null;
+      c.trips = (c.trips || 0) + 1;
+      c.patients = (c.patients || 0) + (s.pax || 0);
       addLog(
         s.onTime ? 'safe' : 'warn',
         s.onTime ? 'ON-TIME RECOVERY' : 'OVERDUE RECOVERY',
@@ -327,10 +516,11 @@
     c.state = 'returning';
     c.target = null;
     c.timer = 0;
+    c.route = null;
   }
 
   function nearestIdleCrew(s) {
-    const idle = world.crews.filter(c => c.state === 'idle');
+    const idle = world.crews.filter(c => c.state === 'idle' && c.role !== 'welfare');
     if (!idle.length) return null;
     let best = idle[0];
     let bestD = distance(best, s);
@@ -341,14 +531,31 @@
     return best;
   }
 
+  function nearestIdleWelfare(a) {
+    const idle = world.crews.filter(c => c.state === 'idle' && c.role === 'welfare');
+    if (!idle.length) return null;
+    let best = idle[0];
+    let bestD = distance(best, a);
+    for (let i = 1; i < idle.length; i++) {
+      const d = distance(idle[i], a);
+      if (d < bestD) { best = idle[i]; bestD = d; }
+    }
+    return best;
+  }
+
   function dispatchTo(s, c) {
     if (!s || !c) return false;
-    if (c.state !== 'idle' || s.rescued || s.assigned || !s.detected || s.triage === 'green') return false;
+    if (c.state !== 'idle' || c.role === 'welfare' || s.rescued || s.assigned || !s.detected || s.triage === 'green') return false;
     c.state = 'enroute';
+    c.job = 'rescue';
     c.target = s.id;
-    c.startDist = Math.max(1, distance(c, s));
+    c.animalTarget = null;
+    c.route = null;
+    planRoute(c, s.x, s.y, s.id);
+    const routeDist = SV.nav ? SV.nav.pathLength(c.route) : distance(c, s);
+    c.startDist = Math.max(1, routeDist);
     s.assigned = c.id;
-    addLog('info', 'TEAM DISPATCHED', `${c.name} → ${s.name}`, `ETA ${Math.ceil(distance(c, s) / SV.CREW_SPEED)}s · ${s.pax} pax`);
+    addLog('info', 'BOAT DISPATCHED', `${c.name} → ${s.name}`, `ETA ${Math.ceil(routeDist / SV.CREW_SPEED)}s · ${s.pax} pax`);
     st.queueRev++;
     st.detailRev++;
     return true;
@@ -386,41 +593,94 @@
   function updateAnimals(dt) {
     for (const a of world.animals) {
       if (!a.detected || a.rescued || a.missed) continue;
+
       if (a.status === 'responding') {
-        a.timer -= dt;
-        if (a.timer <= 0) completeAnimalRescue(a);
+        const c = world.crews.find(x => x.id === a.responder && x.job === 'animal');
+        if (c) {
+          a.timer = Math.ceil(distance(c, a) / SV.CREW_SPEED + (c.state === 'recovering' ? Math.max(0, c.timer) : 0));
+        } else {
+          a.status = 'requested';
+          a.responder = null;
+        }
         continue;
       }
-      if (st.auto && st.time - a.detectedAt > 4) {
+
+      if (st.auto && st.time - a.detectedAt > 3 && a.status !== 'requested') {
         rescueAnimal(a.id);
-        continue;
       }
-      if (st.time >= a.deadline) {
+
+      if (a.status === 'requested') {
+        const c = nearestIdleWelfare(a);
+        if (c) dispatchWelfare(a, c);
+      }
+
+      if (a.status !== 'responding' && st.time >= a.deadline) {
         a.missed = true;
         a.status = 'missed';
-        addLog('danger', 'SIDE QUEST FAILED', `${a.name} — window lapsed`, `${a.area} · welfare team not dispatched in time`);
+        addLog('danger', 'SIDE QUEST FAILED', `${a.name} — window lapsed`, `${a.area} · welfare boat not dispatched in time`);
         st.detailRev++;
       }
     }
   }
 
-  function completeAnimalRescue(a) {
-    a.rescued = true;
-    a.status = 'rescued';
-    a.rescuedAt = st.time;
-    a.onTime = st.time <= a.deadline;
-    addLog('safe', 'ANIMAL RESCUED', `${a.name} — safe`, `${a.area} · ${a.onTime ? 'inside' : 'past'} rescue window`);
+  function dispatchWelfare(a, c) {
+    if (!a || !c) return false;
+    c.state = 'enroute';
+    c.job = 'animal';
+    c.target = null;
+    c.animalTarget = a.id;
+    c.route = null;
+    planRoute(c, a.x, a.y, null);
+    const routeDist = SV.nav ? SV.nav.pathLength(c.route) : distance(c, a);
+    c.startDist = Math.max(1, routeDist);
+    a.status = 'responding';
+    a.responder = c.id;
+    a.timer = Math.ceil(routeDist / SV.CREW_SPEED + SV.ANIMAL_RECOVER_TIME);
+    addLog(
+      'info',
+      'WELFARE BOAT DISPATCHED',
+      `${a.name} — ${a.area}`,
+      `${c.name} · ETA ${Math.ceil(routeDist / SV.CREW_SPEED)}s · animal recovery`
+    );
     st.detailRev++;
+    return true;
+  }
+
+  function completeAnimalRescue(a, c) {
+    if (a && !a.rescued) {
+      a.rescued = true;
+      a.status = 'rescued';
+      a.rescuedAt = st.time;
+      a.onTime = st.time <= a.deadline;
+      a.responder = null;
+      if (c) c.trips = (c.trips || 0) + 1;
+      addLog(
+        'safe',
+        'ANIMAL RESCUED',
+        `${a.name} — safe`,
+        `${a.area} · ${a.onTime ? 'inside' : 'past'} rescue window${c ? ' · ' + c.name : ''}`
+      );
+      st.detailRev++;
+    }
+    if (c) {
+      c.state = 'returning';
+      c.animalTarget = null;
+      c.route = null;
+      c.timer = 0;
+    }
   }
 
   function rescueAnimal(id) {
     const a = getAnimal(id);
     if (!a || !a.detected || a.rescued || a.missed || a.status === 'responding') return false;
-    a.status = 'responding';
-    a.timer = 5;
-    a.respondedAt = st.time;
-    addLog('info', 'WELFARE DISPATCHED', a.name, `${a.area} · rescue team inbound`);
-    st.detailRev++;
+    if (a.status !== 'requested') {
+      a.status = 'requested';
+      a.respondedAt = st.time;
+      addLog('warn', 'WELFARE REQUEST', a.name, `${a.area} · queued for the welfare launch`);
+      st.detailRev++;
+    }
+    const c = nearestIdleWelfare(a);
+    if (c) dispatchWelfare(a, c);
     return true;
   }
 
@@ -539,6 +799,7 @@
     setAuto,
     autoAssign,
     nearestIdleCrew,
+    nearestIdleWelfare,
     getEta,
     getSurvivor,
     getCrewFor,
@@ -549,6 +810,7 @@
     getAnimalRemaining,
     getRescueRemaining,
     rescueAnimal,
+    isWater,
     windowFor
   };
 })(window.SV);

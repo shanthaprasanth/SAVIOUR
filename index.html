@@ -40,7 +40,7 @@
       <button class="btn icon" id="pause-btn" title="Pause simulation (Space)" aria-label="Pause simulation">
         <svg class="ico" id="pause-icon" viewBox="0 0 16 16" width="14" height="14" fill="currentColor"><rect x="3" y="2" width="3.5" height="12" rx="1"/><rect x="9.5" y="2" width="3.5" height="12" rx="1"/></svg>
       </button>
-      <button class="btn" id="speed-btn" title="Simulation speed">1×</button>
+      <button class="btn" id="speed-btn" title="Simulation speed">2×</button>
       <button class="btn icon" id="reset-btn" title="Reset mission (R)" aria-label="Reset mission">
         <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2.5 8a5.5 5.5 0 1 0 1.8-4.1"/><path d="M2 2v4h4"/></svg>
       </button>
@@ -52,7 +52,7 @@
       <section class="panel">
         <header class="panel-head">
           <h2>Air fleet</h2>
-          <span class="meta" id="fleet-count">3 airborne</span>
+          <span class="meta" id="fleet-count">6 airborne</span>
         </header>
         <div class="list" id="fleet-list"></div>
       </section>
@@ -75,8 +75,8 @@
 
       <section class="panel">
         <header class="panel-head">
-          <h2>Field teams</h2>
-          <span class="meta" id="team-count">2 ready</span>
+          <h2>Lifesaver boats</h2>
+          <span class="meta" id="team-count">6 boats ready</span>
         </header>
         <div class="list" id="crew-list"></div>
       </section>
@@ -87,6 +87,11 @@
           <div class="stat red"><b id="stat-critical">0</b><span>Critical</span></div>
           <div class="stat green"><b id="stat-rescued">0</b><span>Recovered</span></div>
           <div class="stat teal"><b id="stat-ontime">0</b><span>On time</span></div>
+        </div>
+        <div class="stat-progress">
+          <div class="sp-head"><span>Sector sweep</span><b id="progress-pct">0%</b></div>
+          <div class="sp-bar"><i id="progress-bar"></i></div>
+          <div class="sp-note" id="progress-note">0 / 20 contacts verified</div>
         </div>
       </section>
 
@@ -110,7 +115,13 @@
 
     <section class="map-shell">
       <div class="map-toolbar">
-        <div class="map-title"><i class="live"></i>Sector 7 <span class="sep">·</span> Jalpur floodplain</div>
+        <div class="map-toolbar-left">
+          <div class="map-title"><i class="live"></i>Sector 7 <span class="sep">·</span> Jalpur floodplain</div>
+          <div class="view-toggle" id="view-toggle" role="tablist" aria-label="Map view">
+            <button class="vt on" data-view="2d" role="tab" aria-selected="true">2D map</button>
+            <button class="vt" data-view="3d" role="tab" aria-selected="false">3D map</button>
+          </div>
+        </div>
         <div class="map-meta">
           <span class="next-window" id="next-window">Next window —</span>
           <span>GPS lock</span>
@@ -120,13 +131,14 @@
       </div>
 
       <div class="map-stage" id="map-stage">
-        <svg id="map" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Live tactical map of flood-affected Sector 7">
-          <rect x="0" y="0" width="1600" height="1000" fill="#f1f0ea"/>
+        <svg id="map" viewBox="0 0 2000 1250" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Live tactical map of flood-affected Sector 7">
+          <rect x="0" y="0" width="2000" height="1250" fill="#f2f1ec"/>
           <g id="g-roads"></g>
           <g id="g-buildings"></g>
           <g id="g-hills"></g>
           <g id="g-river"></g>
           <g id="g-flood"></g>
+          <g id="g-canals"></g>
           <g id="g-landmarks"></g>
           <g id="g-grid"></g>
           <g id="g-geo"></g>
@@ -140,12 +152,73 @@
           <g id="g-fx"></g>
         </svg>
 
+        <div class="map3d" id="map3d" hidden data-cam="orbit">
+          <canvas id="scene3d" aria-label="3D tactical simulation of Sector 7"></canvas>
+
+          <div class="scene3d-top">
+            <div class="cam-modes" id="cam-modes" role="group" aria-label="3D camera mode">
+              <button class="cam-btn on" data-cam="orbit">Orbit</button>
+              <button class="cam-btn" data-cam="drone">Drone POV</button>
+              <button class="cam-btn" data-cam="boat">Boat cam</button>
+              <button class="cam-btn" data-cam="top">Top</button>
+            </div>
+            <label class="cam-feed" title="Drone camera feed">
+              <span>Feed</span>
+              <select id="cam-drone" aria-label="Drone camera feed"></select>
+            </label>
+            <button class="cam-btn ghost" id="cam-reset" title="Reset 3D camera">Reset</button>
+          </div>
+
+          <div class="drone-hud" id="drone-hud" aria-hidden="true">
+            <div class="dh-reticle" aria-hidden="true">
+              <span></span><span></span><span></span><span></span>
+              <i></i>
+            </div>
+            <div class="dh-tag"><i></i>DRONE POV <b id="dh-name">SAVIOUR-1</b></div>
+            <div class="dh-readouts">
+              <div><span>ALT</span><b id="dh-alt">48 m</b></div>
+              <div><span>HDG</span><b id="dh-hdg">000°</b></div>
+              <div><span>SPD</span><b id="dh-spd">62 km/h</b></div>
+              <div><span>BAT</span><b id="dh-bat">86%</b></div>
+            </div>
+            <div class="dh-lock" id="dh-lock">No body-heat lock</div>
+          </div>
+
+          <div class="boat-hud" id="boat-hud" aria-hidden="true">
+            <div class="bh-tag"><i></i>BOAT CAM <b id="bh-name">LIFESAVER-01</b></div>
+            <div class="bh-readouts">
+              <div><span>HDG</span><b id="bh-hdg">000°</b></div>
+              <div><span>SPD</span><b id="bh-spd">0 kn</b></div>
+              <div><span>STATE</span><b id="bh-state">Moored</b></div>
+            </div>
+            <div class="bh-target" id="bh-target">Moored at FOB-7</div>
+            <div class="bh-reticle" aria-hidden="true"><span></span><span></span><span></span><span></span><i></i></div>
+          </div>
+
+          <div class="scene3d-hint" id="scene3d-hint">Drag to orbit <span class="sep">·</span> Scroll to zoom <span class="sep">·</span> Right-drag to pan <span class="sep">·</span> WASD to move</div>
+          <div class="scene3d-compass" aria-hidden="true"><span>N</span><i></i></div>
+        </div>
+
         <div class="legend">
           <span class="legend-title">Triage</span>
           <span class="lg"><i class="dot red"></i>Critical</span>
           <span class="lg"><i class="dot amber"></i>Stable</span>
           <span class="lg"><i class="dot green"></i>Safe</span>
           <span class="lg"><i class="dot hazard"></i>Hazard</span>
+          <span class="lg lg-sep"><i class="dot boat"></i>Rescue boat</span>
+          <span class="lg"><i class="dot welfare"></i>Welfare boat</span>
+        </div>
+
+        <div class="map-controls" id="map-controls" aria-label="Map view controls">
+          <button class="map-ctrl" id="map-zoom-in" title="Zoom in" aria-label="Zoom in">+</button>
+          <button class="map-ctrl" id="map-zoom-out" title="Zoom out" aria-label="Zoom out">−</button>
+          <button class="map-ctrl" id="map-zoom-reset" title="Reset map view" aria-label="Reset map view">
+            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M2.5 8a5.5 5.5 0 1 0 1.8-4.1"/><path d="M2 2v4h4"/></svg>
+          </button>
+        </div>
+
+        <div class="map-compass" aria-hidden="true">
+          <span>N</span><i></i><b></b>
         </div>
 
         <div class="scale">
@@ -179,7 +252,7 @@
           <button class="chip on" data-layer="grid">Sector grid</button>
           <button class="chip on" data-layer="hazards">Hazards</button>
         </div>
-        <div class="hint"><kbd>Space</kbd> pause <span class="sep">·</span> click a contact to triage</div>
+        <div class="hint"><kbd>Space</kbd> pause <span class="sep">·</span> scroll to zoom <span class="sep">·</span> drag to pan <span class="sep">·</span> click a contact to triage</div>
       </div>
     </section>
 
@@ -223,7 +296,7 @@
   <section class="panel animal-panel">
     <header class="panel-head">
       <h2>Side quests · Animal rescue</h2>
-      <span class="meta" id="animal-count">0 / 4 rescued</span>
+      <span class="meta" id="animal-count">0 / 6 rescued</span>
     </header>
     <div class="animal-list" id="animal-list"></div>
   </section>
@@ -359,9 +432,12 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
+<script src="assets/vendor/three.min.js"></script>
 <script src="assets/js/data.js"></script>
+<script src="assets/js/nav.js"></script>
 <script src="assets/js/terrain.js"></script>
 <script src="assets/js/sim.js"></script>
+<script src="assets/js/scene3d.js"></script>
 <script src="assets/js/app.js"></script>
 </body>
 </html>

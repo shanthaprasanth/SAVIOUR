@@ -9,9 +9,12 @@
 
   const ui = {
     running: true,
-    speed: 1,
+    speed: 2,
+    view: '2d',
     lastTs: 0,
     hudAcc: 0,
+    mapAcc: 0,
+    simAcc: 0,
     lastQueueRev: -1,
     lastDetailRev: -1,
     completeShown: false,
@@ -22,15 +25,32 @@
     sensorMode: 'thermal',
     lastSensorKey: '',
     lastAnimalKey: '',
-    captureTarget: null
+    captureTarget: null,
+    mapView: { x: 0, y: 0, w: SV.WORLD.w, h: SV.WORLD.h },
+    mapDrag: null,
+    suppressClick: false
   };
   let sceneSeq = 0;
+  let sceneReady = false;
   const refs = {};
 
   const esc = (v) => String(v == null ? '' : v)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+
+  /* Remaining distance along the boat's cached waypoint route. Keeps the side
+     panel's ETA and progress bar honest now that boats no longer travel in a
+     straight line to the marker. */
+  const remainingRoute = (c) => {
+    if (!c || !c.route || !c.route.length) return null;
+    const idx = Math.min(c.routeIdx, c.route.length - 1);
+    let n = Math.hypot(c.route[idx].x - c.x, c.route[idx].y - c.y);
+    for (let i = idx; i < c.route.length - 1; i++) {
+      n += Math.hypot(c.route[i + 1].x - c.route[i].x, c.route[i + 1].y - c.route[i].y);
+    }
+    return n;
+  };
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
   const svgEl = (tag, attrs, parent) => {
@@ -102,10 +122,12 @@
       'fleet-list', 'crew-list', 'fleet-count', 'team-count',
       'stat-detected', 'stat-critical', 'stat-rescued', 'stat-ontime',
       'auto-toggle', 'auto-sub', 'map', 'cursor-coords', 'map-stage', 'next-window',
+      'progress-pct', 'progress-bar', 'progress-note',
+      'map-zoom-in', 'map-zoom-out', 'map-zoom-reset',
       'sensor-view', 'sensor-info', 'sensor-mode-label', 'sensor-modes', 'capture-open',
       'queue-list', 'queue-count', 'log-list', 'detail', 'mission-banner',
       'complete-copy', 'complete-pax', 'complete-on-time', 'complete-animals', 'complete-time',
-      'animal-list', 'animal-count',
+      'animal-list', 'animal-count', 'view-toggle', 'map3d',
       'report-drawer', 'report-form', 'report-name', 'report-location',
       'report-type', 'report-priority', 'report-people', 'report-notes',
       'scrim', 'scan-modal', 'scan-file', 'scan-preview', 'drop-empty',
@@ -130,14 +152,24 @@
     SV.buildTerrain();
     bind();
     resetAll();
+
+    const q = new URLSearchParams(location.search);
+    if (q.get('view') === '3d' || location.hash === '#3d') setView('3d');
+    if (q.get('cam')) {
+      ensureScene();
+      if (SV.scene3d) SV.scene3d.setMode(q.get('cam'));
+    }
+
     requestAnimationFrame(loop);
   }
 
   function resetAll() {
     SV.sim.reset();
     ui.running = true;
-    ui.speed = 1;
+    ui.speed = 2;
     ui.hudAcc = 0;
+    ui.mapAcc = 0;
+    ui.simAcc = 0;
     ui.lastTs = 0;
     ui.completeShown = false;
     ui.sensorDrone = world.drones[0] ? world.drones[0].id : null;
@@ -162,7 +194,8 @@
     });
 
     setPaused(false);
-    setSpeed(1);
+    setSpeed(2);
+    resetMapView();
     syncAuto();
     closeReport();
     closeScan();
@@ -175,6 +208,7 @@
     buildDrones();
     buildCrews();
     buildPanels();
+    if (SV.scene3d) SV.scene3d.reset();
 
     refs.logList.innerHTML = '';
     drainLogs();
@@ -209,7 +243,160 @@
     refs.autoSub.textContent = st.auto ? 'Critical contacts assigned first' : 'Manual dispatch only';
   }
 
+  // The 3D city costs real time to build. Keep the app instant on load and
+  // construct it only the first time someone actually asks for 3D.
+  function ensureScene() {
+    if (sceneReady || !SV.scene3d) return;
+    sceneReady = true;
+    SV.scene3d.init();
+    SV.scene3d.onPick = selectSurvivor;
+    SV.scene3d.onDronePick = (id) => {
+      ui.sensorDrone = id;
+      renderSensor(true);
+    };
+    SV.scene3d.onBoatPick = (id) => {
+      refs.crewList.querySelectorAll('.unit-boat').forEach(r => {
+        r.classList.toggle('selected', r.dataset.boat === id);
+      });
+    };
+    // The boot-time resetAll ran before the scene existed; populate the city
+    // now that there is a scene to populate.
+    SV.scene3d.reset();
+  }
+
+  function setView(view) {
+    if (view === '3d') ensureScene();
+    if (view === '3d' && SV.scene3d && !SV.scene3d.available) {
+      toast('3D view is unavailable in this browser');
+      return;
+    }
+    ui.view = view === '3d' ? '3d' : '2d';
+    const is3d = ui.view === '3d';
+    refs.mapStage.classList.toggle('mode-3d', is3d);
+    if (refs.map3d) refs.map3d.hidden = !is3d;
+    if (refs.viewToggle) {
+      refs.viewToggle.querySelectorAll('[data-view]').forEach(btn => {
+        const on = btn.dataset.view === ui.view;
+        btn.classList.toggle('on', on);
+        btn.setAttribute('aria-selected', String(on));
+      });
+    }
+    if (SV.scene3d) SV.scene3d.setActive(is3d);
+    // The 2D map is display:none while the 3D scene runs, so its SVG can skip
+    // per-frame updates entirely. Catch it up the moment it comes back.
+    ui.mapAcc = 0;
+    if (!is3d) syncEntities();
+    if (is3d) toast('3D tactical view · orbit, drone POV or boat chase cam');
+  }
+
+  function applyMapView() {
+    if (!refs.map) return;
+    const v = ui.mapView;
+    refs.map.setAttribute('viewBox', `${v.x.toFixed(2)} ${v.y.toFixed(2)} ${v.w.toFixed(2)} ${v.h.toFixed(2)}`);
+  }
+
+  function resetMapView() {
+    ui.mapView = { x: 0, y: 0, w: SV.WORLD.w, h: SV.WORLD.h };
+    applyMapView();
+  }
+
+  function mapPointFromClient(clientX, clientY) {
+    if (!refs.map) return null;
+    const pt = refs.map.createSVGPoint();
+    pt.x = clientX;
+    pt.y = clientY;
+    const m = refs.map.getScreenCTM();
+    if (!m) return null;
+    return pt.matrixTransform(m.inverse());
+  }
+
+  function zoomMapAt(factor, clientX, clientY) {
+    const p = mapPointFromClient(clientX, clientY);
+    if (!p) return;
+    const v = ui.mapView;
+    const W = SV.WORLD.w, H = SV.WORLD.h;
+    const minW = 700;
+    const nw = clamp(v.w * factor, minW, W);
+    const nh = nw * (H / W);
+    const rx = (p.x - v.x) / v.w;
+    const ry = (p.y - v.y) / v.h;
+    v.x = clamp(p.x - rx * nw, 0, W - nw);
+    v.y = clamp(p.y - ry * nh, 0, H - nh);
+    v.w = nw;
+    v.h = nh;
+    applyMapView();
+  }
+
+  function bindMapNavigation() {
+    if (!refs.map) return;
+    refs.map.addEventListener('wheel', (e) => {
+      if (ui.view !== '2d') return;
+      e.preventDefault();
+      zoomMapAt(Math.exp(e.deltaY * 0.0012), e.clientX, e.clientY);
+    }, { passive: false });
+
+    refs.map.addEventListener('dblclick', (e) => {
+      if (ui.view !== '2d') return;
+      e.preventDefault();
+      zoomMapAt(0.72, e.clientX, e.clientY);
+    });
+
+    refs.map.addEventListener('pointerdown', (e) => {
+      if (ui.view !== '2d' || e.button !== 0) return;
+      if (e.target.closest('.survivor')) return;
+      ui.mapDrag = {
+        id: e.pointerId,
+        x: e.clientX,
+        y: e.clientY,
+        view: { ...ui.mapView },
+        moved: false
+      };
+      if (refs.map.setPointerCapture) refs.map.setPointerCapture(e.pointerId);
+      refs.map.classList.add('dragging');
+    });
+
+    refs.map.addEventListener('pointermove', (e) => {
+      const d = ui.mapDrag;
+      if (!d || d.id !== e.pointerId) return;
+      const dx = e.clientX - d.x;
+      const dy = e.clientY - d.y;
+      if (Math.abs(dx) + Math.abs(dy) > 3) d.moved = true;
+      const m = refs.map.getScreenCTM();
+      if (!m) return;
+      const sx = 1 / m.a;
+      const sy = 1 / m.d;
+      ui.mapView.x = clamp(d.view.x - dx * sx, 0, SV.WORLD.w - d.view.w);
+      ui.mapView.y = clamp(d.view.y - dy * sy, 0, SV.WORLD.h - d.view.h);
+      applyMapView();
+    });
+
+    const endDrag = (e) => {
+      const d = ui.mapDrag;
+      if (!d || d.id !== e.pointerId) return;
+      if (d.moved) ui.suppressClick = true;
+      ui.mapDrag = null;
+      refs.map.classList.remove('dragging');
+      if (refs.map.releasePointerCapture) {
+        try { refs.map.releasePointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+      }
+    };
+    refs.map.addEventListener('pointerup', endDrag);
+    refs.map.addEventListener('pointercancel', endDrag);
+
+    [refs.mapZoomIn, refs.mapZoomOut, refs.mapZoomReset].forEach((btn, i) => {
+      if (!btn) return;
+      btn.addEventListener('click', () => {
+        if (ui.view !== '2d') return;
+        if (i === 2) { resetMapView(); return; }
+        const r = refs.map.getBoundingClientRect();
+        zoomMapAt(i === 0 ? 0.72 : 1 / 0.72, r.left + r.width / 2, r.top + r.height / 2);
+      });
+    });
+  }
+
   function bind() {
+    bindMapNavigation();
+
     refs.pauseBtn.addEventListener('click', () => setPaused(ui.running));
 
     refs.speedBtn.addEventListener('click', () => {
@@ -236,11 +423,30 @@
       });
     });
 
+    if (refs.viewToggle) {
+      refs.viewToggle.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-view]');
+        if (btn) setView(btn.dataset.view);
+      });
+    }
+
     refs.fleetList.addEventListener('click', (e) => {
       const row = e.target.closest('.unit[data-drone]');
       if (!row) return;
       ui.sensorDrone = row.dataset.drone;
       renderSensor(true);
+      if (SV.scene3d) SV.scene3d.focusDrone(row.dataset.drone);
+    });
+
+    refs.crewList.addEventListener('click', (e) => {
+      const row = e.target.closest('.unit[data-boat]');
+      if (!row) return;
+      refs.crewList.querySelectorAll('.unit-boat').forEach(r => r.classList.toggle('selected', r === row));
+      if (SV.scene3d && SV.scene3d.available) {
+        setView('3d');
+        SV.scene3d.focusBoat(row.dataset.boat);
+        toast('Boat chase cam · ' + (row.querySelector('.unit-name')?.textContent || 'boat'));
+      }
     });
 
     refs.sensorModes.addEventListener('click', (e) => {
@@ -260,10 +466,13 @@
     refs.animalList.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-animal]');
       if (!btn) return;
+      const a = SV.sim.getAnimal(btn.dataset.animal);
       if (SV.sim.rescueAnimal(btn.dataset.animal)) {
         renderAnimals();
         updateHud();
-        toast('Welfare team dispatched');
+        toast(a && a.status === 'requested'
+          ? 'Welfare boat busy — rescue queued'
+          : 'Welfare boat dispatched');
       }
     });
 
@@ -290,6 +499,7 @@
     });
 
     refs.map.addEventListener('click', (e) => {
+      if (ui.suppressClick) { ui.suppressClick = false; return; }
       if (!e.target.closest('.survivor')) selectSurvivor(null);
     });
 
@@ -300,8 +510,8 @@
       const m = refs.map.getScreenCTM();
       if (!m) return;
       const loc = pt.matrixTransform(m.inverse());
-      const x = clamp(loc.x, 0, 1600);
-      const y = clamp(loc.y, 0, 1000);
+      const x = clamp(loc.x, 0, SV.WORLD.w);
+      const y = clamp(loc.y, 0, SV.WORLD.h);
       const lat = (23.4680 - (y - 120) * 0.00021).toFixed(4);
       const lon = (85.2860 + (x - 120) * 0.00023).toFixed(4);
       refs.cursorCoords.textContent = `${lat} N / ${lon} E`;
@@ -352,6 +562,7 @@
         setPaused(ui.running);
       }
       if (e.key === 'r' || e.key === 'R') resetAll();
+      if (e.key === 'v' || e.key === 'V') setView(ui.view === '3d' ? '2d' : '3d');
     });
   }
 
@@ -471,15 +682,26 @@
 
   function buildCrews() {
     world.crews.forEach(c => {
-      const g = svgEl('g', { class: 'crew', transform: `translate(${c.x} ${c.y})` }, refs.gCrews);
-      svgEl('circle', { class: 'crew-body', r: 8 }, g);
-      svgEl('circle', { class: 'crew-core', r: 2.5 }, g);
+      const role = c.role || 'rescue';
+      const g = svgEl('g', { class: `crew crew-${role}`, transform: `translate(${c.x} ${c.y})` }, refs.gCrews);
+      const hull = svgEl('g', { class: 'boat-hull-g' }, g);
+      svgEl('path', { class: 'boat-wash', d: 'M -17 -3 L -7 0 L -17 3 Z' }, hull);
+      svgEl('path', { class: 'boat-hull', d: 'M 12 0 L 4 -4.4 L -10 -4.4 Q -13 0 -10 4.4 L 4 4.4 Z' }, hull);
+      svgEl('path', { class: 'boat-deck', d: 'M 4 -3 L -7 -3 L -7 3 L 4 3 Z' }, hull);
+      svgEl('rect', { class: 'boat-cabin', x: -6, y: -2.4, width: 5.2, height: 4.8, rx: 1 }, hull);
+      svgEl('rect', { class: 'boat-stripe', x: -9.6, y: -1.1, width: 3.6, height: 2.2, rx: .4 }, hull);
+      svgEl('text', { class: 'boat-emblem', x: 0.5, y: 2.4, 'text-anchor': 'middle', text: role === 'welfare' ? '♥' : '+' }, hull);
+      svgEl('circle', { class: 'boat-beacon', cx: 1.2, cy: 0, r: 1.5 }, hull);
       svgEl('text', { class: 'crew-tag', y: -14, 'text-anchor': 'middle', text: c.short }, g);
+      svgEl('title', { text: `${c.name} · ${role === 'welfare' ? 'animal welfare launch' : 'lifesaver rescue boat'}` }, g);
+      const wake = svgEl('polyline', { class: 'boat-wake', points: '' }, refs.gLinks);
       const link = svgEl('line', {
         x1: c.x, y1: c.y, x2: c.x, y2: c.y,
         class: 'crew-link', 'stroke-opacity': 0
       }, refs.gLinks);
       c.el = g;
+      c.hullEl = hull;
+      c.wakeEl = wake;
       c.link = link;
       c._lastState = c.state;
     });
@@ -517,18 +739,21 @@
     refs.crewList.innerHTML = '';
     refs.crews = [];
     world.crews.forEach(c => {
+      const role = c.role || 'rescue';
       const row = document.createElement('div');
-      row.className = 'unit';
-      row.style.setProperty('--u', '#17181b');
+      row.className = 'unit unit-boat' + (role === 'welfare' ? ' welfare' : '');
+      row.dataset.boat = c.id;
+      row.style.setProperty('--u', c.color || '#6f8a84');
       row.innerHTML = `
         <div class="unit-top">
-          <span class="unit-name"><i class="unit-dot"></i>${esc(c.name)}</span>
-          <span class="unit-state" data-el="state">Standby</span>
+          <span class="unit-name"><i class="unit-dot"></i>${esc(c.name)}<em class="unit-callsign">${role === 'welfare' ? 'Welfare' : 'Lifesaver'}</em></span>
+          <span class="unit-state" data-el="state">Moored</span>
         </div>
-        <div class="unit-meta"><span class="target" data-el="target">Holding at FOB-7</span><span data-el="eta">—</span></div>
+        <div class="unit-meta"><span class="target" data-el="target">Moored at FOB-7</span><span data-el="eta">—</span><span>${esc(c.capacity || 12)} seats</span></div>
         <div class="battery"><i data-el="bar"></i></div>`;
       refs.crewList.appendChild(row);
       refs.crews.push({
+        row,
         state: row.querySelector('[data-el="state"]'),
         target: row.querySelector('[data-el="target"]'),
         eta: row.querySelector('[data-el="eta"]'),
@@ -552,24 +777,24 @@
     out.push(`<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid slice" role="img" aria-label="${thermal ? 'Thermal body heat' : 'RGB surroundings'} capture">`);
     out.push(`<defs>
       <linearGradient id="${uid}sky" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0" stop-color="${thermal ? '#0a1424' : '#e3ece9'}"/>
-        <stop offset="1" stop-color="${thermal ? '#0f2334' : '#c8dbda'}"/>
+        <stop offset="0" stop-color="${thermal ? '#1b2023' : '#e7ecea'}"/>
+        <stop offset="1" stop-color="${thermal ? '#222b30' : '#ccd9d7'}"/>
       </linearGradient>
       <linearGradient id="${uid}water" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0" stop-color="${thermal ? '#0c2638' : '#b9d3d8'}"/>
-        <stop offset="1" stop-color="${thermal ? '#071726' : '#a8c6cf'}"/>
+        <stop offset="0" stop-color="${thermal ? '#24333a' : '#bfd1d5'}"/>
+        <stop offset="1" stop-color="${thermal ? '#161f24' : '#aebfca'}"/>
       </linearGradient>
       <radialGradient id="${uid}heat">
-        <stop offset="0" stop-color="#fff8c7" stop-opacity=".98"/>
-        <stop offset=".28" stop-color="#ffd166" stop-opacity=".92"/>
-        <stop offset=".56" stop-color="#f97316" stop-opacity=".55"/>
-        <stop offset=".82" stop-color="#dc2626" stop-opacity=".22"/>
-        <stop offset="1" stop-color="#dc2626" stop-opacity="0"/>
+        <stop offset="0" stop-color="#f6ecc7" stop-opacity=".96"/>
+        <stop offset=".28" stop-color="#e8c989" stop-opacity=".9"/>
+        <stop offset=".56" stop-color="#d89a5a" stop-opacity=".5"/>
+        <stop offset=".82" stop-color="#d95a4a" stop-opacity=".2"/>
+        <stop offset="1" stop-color="#d95a4a" stop-opacity="0"/>
       </radialGradient>
       <radialGradient id="${uid}peak">
         <stop offset="0" stop-color="#ffffff" stop-opacity=".95"/>
-        <stop offset=".45" stop-color="#fff3b0" stop-opacity=".65"/>
-        <stop offset="1" stop-color="#ffb703" stop-opacity="0"/>
+        <stop offset=".45" stop-color="#f3e2a6" stop-opacity=".62"/>
+        <stop offset="1" stop-color="#e7c989" stop-opacity="0"/>
       </radialGradient>
     </defs>`);
     out.push(`<rect width="${W}" height="${H}" fill="url(#${uid}sky)"/>`);
@@ -579,13 +804,13 @@
     for (let i = 0; i < 11; i++) {
       const y = 68 + i * 10 + r() * 3;
       const x = r() * 200;
-      out.push(`<path d="M ${x.toFixed(0)} ${y.toFixed(0)} q 22 -3 44 0 t 44 0" fill="none" stroke="${thermal ? '#16405a' : '#9fc0c8'}" stroke-width="1" opacity="${thermal ? '.55' : '.7'}"/>`);
+      out.push(`<path d="M ${x.toFixed(0)} ${y.toFixed(0)} q 22 -3 44 0 t 44 0" fill="none" stroke="${thermal ? '#3a5561' : '#a8c1c8'}" stroke-width="1" opacity="${thermal ? '.55' : '.7'}"/>`);
     }
 
     // rooftops and surrounding structures
     const roof = (x, y, w, h, extra) => {
-      const fill = thermal ? (extra ? '#122b3d' : '#0f2536') : (extra ? '#cfdad7' : '#dce6e2');
-      out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="2" fill="${fill}" stroke="${thermal ? '#1d425a' : '#b6c9c6'}" stroke-width="1"/>`);
+      const fill = thermal ? (extra ? '#2a3941' : '#233238') : (extra ? '#d2dcda' : '#dee7e4');
+      out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="2" fill="${fill}" stroke="${thermal ? '#415a66' : '#bccbca'}" stroke-width="1"/>`);
       if (!thermal) {
         out.push(`<rect x="${x + 4}" y="${y + 4}" width="${w - 8}" height="${h - 8}" fill="none" stroke="#bccfcc" stroke-width=".8" stroke-dasharray="3 4"/>`);
       }
@@ -596,26 +821,26 @@
     roof(px - 44, py - 34, 88, 56, true);
 
     // trees / debris for scale
-    out.push(`<circle cx="64" cy="46" r="10" fill="${thermal ? '#0d2f3a' : '#a9c5b8'}" opacity=".9"/>`);
-    out.push(`<circle cx="74" cy="50" r="7" fill="${thermal ? '#0d2f3a' : '#b6cec2'}" opacity=".9"/>`);
-    out.push(`<rect x="244" y="142" width="30" height="5" rx="2" fill="${thermal ? '#1f3d50' : '#b0c4c4'}" transform="rotate(-12 244 142)"/>`);
+    out.push(`<circle cx="64" cy="46" r="10" fill="${thermal ? '#2b3d45' : '#b2c7bc'}" opacity=".9"/>`);
+    out.push(`<circle cx="74" cy="50" r="7" fill="${thermal ? '#2b3d45' : '#bfd0c7'}" opacity=".9"/>`);
+    out.push(`<rect x="244" y="142" width="30" height="5" rx="2" fill="${thermal ? '#3a4c56' : '#b6c7c7'}" transform="rotate(-12 244 142)"/>`);
 
     // person on the foreground roof
     if (thermal) {
       out.push(`<ellipse cx="${px}" cy="${py - 6}" rx="26" ry="31" fill="url(#${uid}heat)"/>`);
       out.push(`<ellipse cx="${px}" cy="${py - 4}" rx="12" ry="16" fill="url(#${uid}peak)" opacity=".85"/>`);
-      out.push(`<circle cx="${px}" cy="${py - 20}" r="5.5" fill="#ffd166" opacity=".95"/>`);
-      out.push(`<path d="M ${px - 6} ${py - 13} Q ${px} ${py - 16} ${px + 6} ${py - 13} L ${px + 7} ${py + 5} L ${px - 7} ${py + 5} Z" fill="#f97316" opacity=".8"/>`);
-      out.push(`<circle cx="${px + 13}" cy="${py + 2}" r="6" fill="#ffb703" opacity=".25"/>`);
+      out.push(`<circle cx="${px}" cy="${py - 20}" r="5.5" fill="#e7c989" opacity=".95"/>`);
+      out.push(`<path d="M ${px - 6} ${py - 13} Q ${px} ${py - 16} ${px + 6} ${py - 13} L ${px + 7} ${py + 5} L ${px - 7} ${py + 5} Z" fill="#d89a5a" opacity=".82"/>`);
+      out.push(`<circle cx="${px + 13}" cy="${py + 2}" r="6" fill="#e7c989" opacity=".25"/>`);
     } else {
       out.push(`<ellipse cx="${px}" cy="${py + 7}" rx="13" ry="4" fill="#8aa6a4" opacity=".35"/>`);
-      out.push(`<circle cx="${px}" cy="${py - 20}" r="5.5" fill="#e8b48a" stroke="#b9855f" stroke-width="1"/>`);
-      out.push(`<path d="M ${px - 6} ${py - 13} Q ${px} ${py - 16} ${px + 6} ${py - 13} L ${px + 7} ${py + 6} L ${px - 7} ${py + 6} Z" fill="#f97316" stroke="#c2410c" stroke-width=".8"/>`);
-      out.push(`<path d="M ${px - 4} ${py + 6} L ${px - 3} ${py + 13} M ${px + 4} ${py + 6} L ${px + 3} ${py + 13}" stroke="#31414a" stroke-width="2.4" stroke-linecap="round"/>`);
+      out.push(`<circle cx="${px}" cy="${py - 20}" r="5.5" fill="#e3c2a2" stroke="#b99174" stroke-width="1"/>`);
+      out.push(`<path d="M ${px - 6} ${py - 13} Q ${px} ${py - 16} ${px + 6} ${py - 13} L ${px + 7} ${py + 6} L ${px - 7} ${py + 6} Z" fill="#d89a5a" stroke="#b86a4e" stroke-width=".8"/>`);
+      out.push(`<path d="M ${px - 4} ${py + 6} L ${px - 3} ${py + 13} M ${px + 4} ${py + 6} L ${px + 3} ${py + 13}" stroke="#4a555a" stroke-width="2.4" stroke-linecap="round"/>`);
     }
 
     // targeting box
-    const accent = thermal ? '#fbbf24' : '#0f766e';
+    const accent = thermal ? '#e7c989' : '#6f8a84';
     const bx = px - 17, by = py - 32, bw = 34, bh = 48;
     out.push(`<g fill="none" stroke="${accent}" stroke-width="1.3">
       <path d="M ${bx} ${by + 10} L ${bx} ${by} L ${bx + 10} ${by}"/>
@@ -623,23 +848,23 @@
       <path d="M ${bx + bw} ${by + bh - 10} L ${bx + bw} ${by + bh} L ${bx + bw - 10} ${by + bh}"/>
       <path d="M ${bx + 10} ${by + bh} L ${bx} ${by + bh} L ${bx} ${by + bh - 10}"/>
     </g>`);
-    out.push(`<rect x="${bx - 1}" y="${by - 17}" width="${thermal ? 64 : 70}" height="12" rx="2" fill="${thermal ? '#1a1406' : '#ffffff'}" opacity=".92"/>`);
+    out.push(`<rect x="${bx - 1}" y="${by - 17}" width="${thermal ? 64 : 70}" height="12" rx="2" fill="${thermal ? '#2a2418' : '#ffffff'}" opacity=".92"/>`);
     out.push(`<text x="${bx + 3}" y="${by - 8}" font-family="'JetBrains Mono', monospace" font-size="6.5" font-weight="600" fill="${accent}">${thermal ? 'BODY HEAT · 38.4°C' : 'PERSON · RGB'}</text>`);
 
     // frame furniture
-    out.push(`<rect x="8" y="8" width="${thermal ? 56 : 40}" height="13" rx="2" fill="${thermal ? '#0a1523' : '#ffffff'}" opacity=".8"/>`);
-    out.push(`<text x="12" y="17" font-family="'JetBrains Mono', monospace" font-size="6.5" font-weight="600" fill="${thermal ? '#fbbf24' : '#0f766e'}">${thermal ? 'THERMAL' : 'RGB'}</text>`);
-    out.push(`<text x="${W - 10}" y="${H - 9}" text-anchor="end" font-family="'JetBrains Mono', monospace" font-size="6.5" fill="${thermal ? '#7ba7bd' : '#5f7d7b'}">${esc((drone && drone.short) || 'S1')} · ${label}</text>`);
-    out.push(`<path d="M 16 ${H - 18} L 16 ${H - 10} L 24 ${H - 10} M ${W - 24} ${H - 10} L ${W - 16} ${H - 10} L ${W - 16} ${H - 18}" fill="none" stroke="${thermal ? '#315a70' : '#7f9c99'}" stroke-width="1"/>`);
+    out.push(`<rect x="8" y="8" width="${thermal ? 56 : 40}" height="13" rx="2" fill="${thermal ? '#1c252a' : '#ffffff'}" opacity=".82"/>`);
+    out.push(`<text x="12" y="17" font-family="'JetBrains Mono', monospace" font-size="6.5" font-weight="600" fill="${thermal ? '#e7c989' : '#6f8a84'}">${thermal ? 'THERMAL' : 'RGB'}</text>`);
+    out.push(`<text x="${W - 10}" y="${H - 9}" text-anchor="end" font-family="'JetBrains Mono', monospace" font-size="6.5" fill="${thermal ? '#9db0b8' : '#6f8683'}">${esc((drone && drone.short) || 'S1')} · ${label}</text>`);
+    out.push(`<path d="M 16 ${H - 18} L 16 ${H - 10} L 24 ${H - 10} M ${W - 24} ${H - 10} L ${W - 16} ${H - 10} L ${W - 16} ${H - 18}" fill="none" stroke="${thermal ? '#5a7480' : '#8ea4a0'}" stroke-width="1"/>`);
     out.push('</svg>');
     return out.join('');
   }
 
   function scanningSVG(drone, mode) {
     const thermal = mode === 'thermal';
-    const color = drone ? drone.color : '#2563eb';
+    const color = drone ? drone.color : '#6f7f8a';
     return `<svg viewBox="0 0 320 184" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Sensor scanning">
-      <rect width="320" height="184" fill="${thermal ? '#0a1424' : '#e3ece9'}"/>
+      <rect width="320" height="184" fill="${thermal ? '#1b2023' : '#e7ecea'}"/>
       <g stroke="${thermal ? '#173a50' : '#c3d5d2'}" stroke-width="1">
         ${Array.from({ length: 9 }, (_, i) => `<line x1="${i * 40}" y1="0" x2="${i * 40}" y2="184"/>`).join('')}
         ${Array.from({ length: 5 }, (_, i) => `<line x1="0" y1="${i * 40}" x2="320" y2="${i * 40}"/>`).join('')}
@@ -689,7 +914,9 @@
       } else if (a.missed) {
         status = '<span class="a-missed">Window lapsed</span>';
       } else if (a.status === 'responding') {
-        status = `<span class="a-go" data-a-go="${esc(a.id)}">Team inbound · ${Math.max(0, Math.ceil(a.timer))}s</span>`;
+        status = `<span class="a-go" data-a-go="${esc(a.id)}">Welfare boat · ${Math.max(0, Math.ceil(a.timer))}s</span>`;
+      } else if (a.status === 'requested') {
+        status = '<span class="a-go">Queued · welfare boat busy</span>';
       } else if (a.detected) {
         status = `<span class="a-timer ${timerClass(rem, false)}" data-a-timer="${esc(a.id)}">Window ${fmtCountdown(rem)}</span>`;
         action = `<button class="btn tiny" data-animal="${esc(a.id)}">Rescue</button>`;
@@ -713,7 +940,7 @@
     refs.animalList.querySelectorAll('[data-a-go]').forEach(el => {
       const a = SV.sim.getAnimal(el.dataset.aGo);
       if (!a) return;
-      el.textContent = `Team inbound · ${Math.max(0, Math.ceil(a.timer))}s`;
+      el.textContent = `Welfare boat · ${Math.max(0, Math.ceil(a.timer))}s`;
     });
   }
 
@@ -766,11 +993,11 @@
   function queueStatus(s) {
     if (s.assigned) {
       const c = SV.sim.getCrewFor(s);
-      const phase = c && c.state === 'recovering' ? 'on scene' : 'en route';
-      return { text: `${c ? c.name : 'Team'} · ${phase}`, assigned: true };
+      const phase = c && c.state === 'recovering' ? 'on scene' : 'underway';
+      return { text: `${c ? c.name : 'Boat'} · ${phase}`, assigned: true };
     }
     if (s.triage === 'green') return { text: 'Marked safe · no extraction', assigned: false };
-    return { text: 'Awaiting team', assigned: false };
+    return { text: 'Awaiting boat', assigned: false };
   }
 
   function renderQueue() {
@@ -781,7 +1008,7 @@
     refs.queueCount.textContent = list.length ? `${list.length} contact${list.length > 1 ? 's' : ''}` : 'Clear';
 
     if (!list.length) {
-      refs.queueList.innerHTML = '<div class="empty"><b>No confirmed contacts</b><p>Drones are sweeping sectors A–C. AI triage populates this queue as contacts are verified.</p></div>';
+      refs.queueList.innerHTML = '<div class="empty"><b>No confirmed contacts</b><p>Drones are sweeping sectors A–F. AI triage populates this queue as contacts are verified.</p></div>';
       return;
     }
 
@@ -813,7 +1040,7 @@
 
     const kind = s.rescued ? 'green' : s.triage;
     const crew = SV.sim.getCrewFor(s);
-    let buttonText = 'Dispatch nearest team';
+    let buttonText = 'Dispatch nearest boat';
     let disabled = false;
 
     if (s.rescued) {
@@ -823,10 +1050,10 @@
       buttonText = 'Safe zone — no extraction';
       disabled = true;
     } else if (s.assigned) {
-      buttonText = `${crew ? crew.name : 'Team'} ${crew && crew.state === 'recovering' ? 'on scene' : 'en route'}`;
+      buttonText = `${crew ? crew.name : 'Boat'} ${crew && crew.state === 'recovering' ? 'on scene' : 'underway'}`;
       disabled = true;
     } else if (!SV.sim.nearestIdleCrew(s)) {
-      buttonText = 'All teams deployed';
+      buttonText = 'All boats deployed';
       disabled = true;
     }
 
@@ -858,7 +1085,7 @@
       <div class="metrics">
         <div><b>${s.conf}%</b><span>AI conf.</span></div>
         <div><b>${s.pax}</b><span>People</span></div>
-        <div><b data-eta>${esc(etaValue)}</b><span>Team ETA</span></div>
+        <div><b data-eta>${esc(etaValue)}</b><span>Boat ETA</span></div>
         <div><b data-window class="window-val ${timerClass(remaining, s.overdue)}">${esc(windowValue)}</b><span>${esc(windowLabel)}</span></div>
       </div>
       <div class="detail-actions">
@@ -939,7 +1166,7 @@
       if (h.detected && !h._revealed) {
         h._revealed = true;
         h.el.classList.add('detected');
-        ping(h.x, h.y, h.type === 'fire' ? SV.COLORS.red : h.type === 'water' ? '#1d4ed8' : SV.COLORS.amber);
+        ping(h.x, h.y, h.type === 'fire' ? SV.COLORS.red : h.type === 'water' ? '#7fa3b4' : SV.COLORS.amber);
       }
     }
     for (const a of world.animals) {
@@ -987,13 +1214,22 @@
     for (const c of world.crews) {
       if (!c.el) continue;
       c.el.setAttribute('transform', `translate(${c.x.toFixed(2)} ${c.y.toFixed(2)})`);
-      const s = c.target ? SV.sim.getSurvivor(c.target) : null;
-      if (s && (c.state === 'enroute' || c.state === 'recovering')) {
+      if (c.hullEl) c.hullEl.setAttribute('transform', `rotate(${(c.heading || 0).toFixed(1)})`);
+      if (c.wakeEl) {
+        const pts = (c.wake || []).map(w => `${w.x.toFixed(1)},${w.y.toFixed(1)}`);
+        c.wakeEl.setAttribute('points', pts.join(' '));
+        c.wakeEl.setAttribute('stroke-opacity', c.speed > 18 ? '.5' : '0');
+      }
+      const animal = c.job === 'animal' && c.animalTarget ? SV.sim.getAnimal(c.animalTarget) : null;
+      const s = c.job !== 'animal' && c.target ? SV.sim.getSurvivor(c.target) : null;
+      const linked = animal || s;
+      if (linked && (c.state === 'enroute' || c.state === 'recovering')) {
         c.link.setAttribute('x1', c.x.toFixed(1));
         c.link.setAttribute('y1', c.y.toFixed(1));
-        c.link.setAttribute('x2', s.x);
-        c.link.setAttribute('y2', s.y);
+        c.link.setAttribute('x2', linked.x);
+        c.link.setAttribute('y2', linked.y);
         c.link.setAttribute('stroke-opacity', c.state === 'recovering' ? '.45' : '.25');
+        c.link.setAttribute('stroke', animal ? '#8a8596' : '#8a8f93');
       } else {
         c.link.setAttribute('stroke-opacity', '0');
       }
@@ -1058,12 +1294,21 @@
     const critical = world.survivors.filter(s => s.detected && !s.rescued && s.triage === 'red').length;
     const rescued = world.survivors.filter(s => s.rescued).length;
     const onTime = world.survivors.filter(s => s.rescued && s.onTime).length;
+    const totalContacts = world.survivors.length || 1;
     refs.statDetected.textContent = detected;
     refs.statCritical.textContent = critical;
     refs.statRescued.textContent = rescued;
     refs.statOntime.textContent = onTime;
+    const sweepPct = Math.round((detected / totalContacts) * 100);
+    if (refs.progressPct) refs.progressPct.textContent = `${sweepPct}%`;
+    if (refs.progressBar) refs.progressBar.style.width = `${sweepPct}%`;
+    if (refs.progressNote) {
+      refs.progressNote.textContent = `${detected} / ${totalContacts} contacts verified · ${rescued} recovered`;
+    }
     refs.fleetCount.textContent = `${world.drones.length} airborne`;
-    refs.teamCount.textContent = `${world.crews.filter(c => c.state === 'idle').length} ready`;
+    const rescueReady = world.crews.filter(c => c.role !== 'welfare' && c.state === 'idle').length;
+    const welfareBoat = world.crews.find(c => c.role === 'welfare');
+    refs.teamCount.textContent = `${rescueReady} rescue · ${welfareBoat && welfareBoat.state === 'idle' ? 'welfare ready' : 'welfare out'}`;
 
     if (st.complete && !ui.completeShown) {
       ui.completeShown = true;
@@ -1092,19 +1337,36 @@
       }
     });
 
-    const crewLabels = { idle: 'Standby', enroute: 'En route', recovering: 'On scene', returning: 'Returning' };
+    const crewLabels = { idle: 'Moored', enroute: 'Underway', recovering: 'Recovering', returning: 'Returning' };
     world.crews.forEach((c, i) => {
       const r = refs.crews[i];
       if (!r) return;
-      const s = c.target ? SV.sim.getSurvivor(c.target) : null;
-      r.state.textContent = crewLabels[c.state];
+      const animal = c.job === 'animal' && c.animalTarget ? SV.sim.getAnimal(c.animalTarget) : null;
+      const s = c.job !== 'animal' && c.target ? SV.sim.getSurvivor(c.target) : null;
+      let stateText = crewLabels[c.state] || c.state;
+      if (animal && c.state === 'enroute') stateText = 'Welfare run';
+      if (animal && c.state === 'recovering') stateText = 'Animal recovery';
+      r.state.textContent = stateText;
       r.state.classList.toggle('active', c.state !== 'idle');
-      r.target.textContent = s ? (c.state === 'recovering' ? `At ${s.short}` : `→ ${s.short}`) : 'Holding at FOB-7';
-      r.eta.textContent = s && c.state === 'enroute'
-        ? `${Math.ceil(distance(c, s) / SV.CREW_SPEED)}s`
-        : c.state === 'recovering' ? '0s' : '—';
+      if (animal) {
+        r.target.textContent = c.state === 'recovering' ? `At ${animal.name}` : `→ ${animal.name}`;
+      } else if (s) {
+        r.target.textContent = c.state === 'recovering' ? `At ${s.short}` : `→ ${s.short}`;
+      } else {
+        r.target.textContent = c.state === 'returning' ? 'Returning to FOB-7' : 'Moored at FOB-7';
+      }
+      const remaining = c.state === 'enroute' ? remainingRoute(c) : null;
+      if (animal && c.state === 'enroute') r.eta.textContent = `${Math.ceil((remaining != null ? remaining : distance(c, animal)) / SV.CREW_SPEED)}s`;
+      else if (s && c.state === 'enroute') r.eta.textContent = `${Math.ceil((remaining != null ? remaining : distance(c, s)) / SV.CREW_SPEED)}s`;
+      else if (c.state === 'recovering') r.eta.textContent = `${Math.max(0, Math.ceil(c.timer))}s`;
+      else r.eta.textContent = '—';
       let pct = 0;
-      if (c.state === 'enroute' && s) pct = (1 - distance(c, s) / Math.max(1, c.startDist)) * 100;
+      if (c.state === 'enroute') {
+        const left = remaining != null
+          ? remaining
+          : animal ? distance(c, animal) : s ? distance(c, s) : 0;
+        pct = (1 - left / Math.max(1, c.startDist)) * 100;
+      }
       if (c.state === 'recovering') pct = 100;
       r.bar.style.width = `${clamp(pct, 0, 100)}%`;
     });
@@ -1276,12 +1538,37 @@
     let dt = (ts - ui.lastTs) / 1000;
     ui.lastTs = ts;
     if (!isFinite(dt) || dt < 0) dt = 0;
+    const realDt = Math.min(dt, 0.5);
     dt = Math.min(dt, 0.06);
 
-    if (ui.running) SV.sim.step(dt * ui.speed);
+    // Advance the simulation on a fixed clock rather than once per rendered
+    // frame. On a slow GPU the previous version ran the mission in slow
+    // motion; now the clock, boats and countdowns stay at real speed.
+    if (ui.running) {
+      ui.simAcc += realDt * ui.speed;
+      const fixed = 1 / 60;
+      let guard = 0;
+      while (ui.simAcc >= fixed && guard < 90) {
+        SV.sim.step(fixed);
+        ui.simAcc -= fixed;
+        guard++;
+      }
+      if (ui.simAcc > fixed * 4) ui.simAcc = 0;
+    }
 
-    syncEntities();
+    // Update the flat map at ~30 Hz instead of every frame, and not at all
+    // while the 3D view covers it. SVG attribute writes are surprisingly
+    // expensive, and the difference is invisible at animation speed.
+    const is3d = ui.view === '3d';
+    if (!is3d) {
+      ui.mapAcc += dt;
+      if (ui.mapAcc >= 1 / 30) {
+        ui.mapAcc = 0;
+        syncEntities();
+      }
+    }
     drainLogs();
+    if (SV.scene3d) SV.scene3d.frame(dt);
 
     if (st.queueRev !== ui.lastQueueRev) {
       ui.lastQueueRev = st.queueRev;
@@ -1293,7 +1580,7 @@
     }
 
     ui.hudAcc += dt;
-    if (ui.hudAcc >= 0.15) {
+    if (ui.hudAcc >= 0.2) {
       ui.hudAcc = 0;
       syncMarkers();
       updateHud();
