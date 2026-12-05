@@ -202,6 +202,7 @@
     closeCapture();
 
     buildPaths();
+    buildEvacuation();
     buildSurvivors();
     buildHazards();
     buildAnimals();
@@ -590,11 +591,12 @@
 
     svgEl('title', { text: `${s.name} · ${s.pax} people · ${SV.TRIAGE_LABEL[s.triage]}` }, g);
     const inner = svgEl('g', { class: 'surv-inner' }, g);
-    svgEl('circle', { class: 'halo', r: 15 }, inner);
-    svgEl('circle', { class: 'core', r: 5.5 }, inner);
-    svgEl('circle', { class: 'select-ring', r: 20 }, inner);
-    const label = svgEl('text', { class: 'surv-name', y: -18, 'text-anchor': 'middle' }, inner);
-    svgEl('text', { class: 'check', y: 3, 'text-anchor': 'middle', text: '✓' }, inner);
+    svgEl('circle', { class: 'halo', r: 22 }, inner);
+    svgEl('circle', { class: 'halo', r: 14, style: 'fill-opacity:.12;stroke-opacity:.55' }, inner);
+    svgEl('circle', { class: 'core', r: 8.5 }, inner);
+    svgEl('circle', { class: 'select-ring', r: 28 }, inner);
+    const label = svgEl('text', { class: 'surv-name', y: -24, 'text-anchor': 'middle' }, inner);
+    svgEl('text', { class: 'check', y: 4, 'text-anchor': 'middle', text: '✓' }, inner);
 
     s.el = g;
     s.labelEl = label;
@@ -621,6 +623,21 @@
       : s.detected ? `${s.short} · ${s.pax}` : '';
   }
 
+  function buildEvacuation() {
+    const e = SV.EVACUATION;
+    if (!e || !refs.gLandmarks) return;
+    const g = svgEl('g', { class: 'evac-marker', transform: `translate(${e.x} ${e.y})` }, refs.gLandmarks);
+    svgEl('circle', { r: 54, fill: '#2f9e6a', 'fill-opacity': .08, stroke: '#2f9e6a', 'stroke-width': 1.5, 'stroke-dasharray': '6 5' }, g);
+    svgEl('circle', { r: 34, fill: '#2f9e6a', 'fill-opacity': .10, stroke: '#2f9e6a', 'stroke-width': 1.2 }, g);
+    // shelter icon
+    svgEl('path', { d: 'M -18 4 L 0 -14 L 18 4', fill: 'none', stroke: '#1f7a53', 'stroke-width': 2.4, 'stroke-linejoin': 'round' }, g);
+    svgEl('rect', { x: -14, y: 4, width: 28, height: 18, rx: 2, fill: '#eaf7f1', stroke: '#2f9e6a', 'stroke-width': 1.8 }, g);
+    svgEl('rect', { x: -4, y: 10, width: 8, height: 12, rx: 1, fill: '#2f9e6a' }, g);
+    svgEl('path', { d: 'M -22 22 L 22 22', stroke: '#2f9e6a', 'stroke-width': 2, 'stroke-linecap': 'round' }, g);
+    svgEl('text', { x: 0, y: -38, 'text-anchor': 'middle', style: "font:700 10px 'JetBrains Mono',monospace;fill:#1f7a53;letter-spacing:.08em;paint-order:stroke;stroke:#f4f3ee;stroke-width:4px", text: 'EVACUATION SHELTER' }, g);
+    svgEl('text', { x: 0, y: 42, 'text-anchor': 'middle', style: "font:600 8.5px 'JetBrains Mono',monospace;fill:#5f8c84;paint-order:stroke;stroke:#f4f3ee;stroke-width:3px", text: 'NORTH RIDGE SAFE ZONE' }, g);
+  }
+
   function buildSurvivors() {
     world.survivors.forEach(s => makeSurvivor(s));
   }
@@ -643,6 +660,35 @@
     world.hazards.forEach(h => makeHazard(h));
   }
 
+  function animalGlyph(species, g) {
+    // simple but readable species silhouettes (top-down/iconic)
+    if (species === 'dog') {
+      svgEl('ellipse', { cx: 0, cy: 1, rx: 7.5, ry: 5.2 }, g);
+      svgEl('circle', { cx: -5.5, cy: -3.8, r: 2.6 }, g);
+      svgEl('circle', { cx: 5.5, cy: -3.8, r: 2.6 }, g);
+      svgEl('circle', { cx: 0, cy: -2.2, r: 3.1 }, g);
+      svgEl('circle', { cx: 0, cy: 0.8, r: 1.2, fill: '#6b4a2f', stroke: 'none' }, g);
+    } else if (species === 'cat') {
+      svgEl('ellipse', { cx: 0, cy: 1.2, rx: 7, ry: 5 }, g);
+      svgEl('path', { d: 'M -6 -2 L -8 -8 L -2.5 -5 Z' }, g);
+      svgEl('path', { d: 'M 6 -2 L 8 -8 L 2.5 -5 Z' }, g);
+      svgEl('circle', { cx: 0, cy: -1.5, r: 3 }, g);
+      svgEl('circle', { cx: 0, cy: 1.2, r: 1.1, fill: '#6b4a2f', stroke: 'none' }, g);
+    } else if (species === 'livestock') {
+      svgEl('ellipse', { cx: 0, cy: 1.5, rx: 9, ry: 5.8 }, g);
+      svgEl('circle', { cx: -7.2, cy: -2.5, r: 2.1 }, g);
+      svgEl('circle', { cx: 7.2, cy: -2.5, r: 2.1 }, g);
+      svgEl('ellipse', { cx: 0, cy: -2.2, rx: 4.2, ry: 3.2 }, g);
+      svgEl('ellipse', { cx: 0, cy: 0.5, rx: 1.8, ry: 1.2, fill: '#8a6a55', stroke: 'none' }, g);
+    } else { // bird
+      svgEl('ellipse', { cx: 0, cy: 1, rx: 7.2, ry: 4.4 }, g);
+      svgEl('path', { d: 'M -7 1 Q -12 -2 -9 -5 Q -6 -2 -2 0 Z' }, g);
+      svgEl('path', { d: 'M 7 1 Q 12 -2 9 -5 Q 6 -2 2 0 Z' }, g);
+      svgEl('circle', { cx: 5.8, cy: -1.8, r: 2.2 }, g);
+      svgEl('path', { d: 'M 7.8 -1.8 L 11 -0.8 L 7.8 0.2 Z', fill: '#e08a3a', stroke: 'none' }, g);
+    }
+  }
+
   function makeAnimal(a) {
     const g = svgEl('g', {
       class: `animal animal-${a.species}`,
@@ -650,14 +696,11 @@
     }, refs.gAnimals);
     svgEl('title', { text: `${a.name} · ${a.area}` }, g);
     const inner = svgEl('g', { class: 'animal-inner' }, g);
-    svgEl('circle', { class: 'animal-halo', r: 14 }, inner);
-    const paw = svgEl('g', { class: 'paw' }, inner);
-    svgEl('circle', { cx: -4.6, cy: -4.2, r: 1.9 }, paw);
-    svgEl('circle', { cx: 0, cy: -6.2, r: 1.9 }, paw);
-    svgEl('circle', { cx: 4.6, cy: -4.2, r: 1.9 }, paw);
-    svgEl('ellipse', { cx: 0, cy: 1.4, rx: 4.6, ry: 3.6 }, paw);
-    svgEl('text', { class: 'animal-tag', y: -17, 'text-anchor': 'middle', text: a.name.toUpperCase() }, inner);
-    const timer = svgEl('text', { class: 'animal-timer', y: 24, 'text-anchor': 'middle', text: '' }, inner);
+    svgEl('circle', { class: 'animal-halo', r: 18 }, inner);
+    const icon = svgEl('g', { class: 'animal-icon' }, inner);
+    animalGlyph(a.species, icon);
+    svgEl('text', { class: 'animal-tag', y: -22, 'text-anchor': 'middle', text: a.name.toUpperCase() }, inner);
+    const timer = svgEl('text', { class: 'animal-timer', y: 30, 'text-anchor': 'middle', text: '' }, inner);
     a.el = g;
     a.timerEl = timer;
     return g;
@@ -685,14 +728,15 @@
       const role = c.role || 'rescue';
       const g = svgEl('g', { class: `crew crew-${role}`, transform: `translate(${c.x} ${c.y})` }, refs.gCrews);
       const hull = svgEl('g', { class: 'boat-hull-g' }, g);
-      svgEl('path', { class: 'boat-wash', d: 'M -17 -3 L -7 0 L -17 3 Z' }, hull);
-      svgEl('path', { class: 'boat-hull', d: 'M 12 0 L 4 -4.4 L -10 -4.4 Q -13 0 -10 4.4 L 4 4.4 Z' }, hull);
-      svgEl('path', { class: 'boat-deck', d: 'M 4 -3 L -7 -3 L -7 3 L 4 3 Z' }, hull);
-      svgEl('rect', { class: 'boat-cabin', x: -6, y: -2.4, width: 5.2, height: 4.8, rx: 1 }, hull);
-      svgEl('rect', { class: 'boat-stripe', x: -9.6, y: -1.1, width: 3.6, height: 2.2, rx: .4 }, hull);
-      svgEl('text', { class: 'boat-emblem', x: 0.5, y: 2.4, 'text-anchor': 'middle', text: role === 'welfare' ? '♥' : '+' }, hull);
-      svgEl('circle', { class: 'boat-beacon', cx: 1.2, cy: 0, r: 1.5 }, hull);
-      svgEl('text', { class: 'crew-tag', y: -14, 'text-anchor': 'middle', text: c.short }, g);
+      // Smaller, cleaner hull profile for better map readability.
+      svgEl('path', { class: 'boat-wash', d: 'M -12 -2 L -5 0 L -12 2 Z' }, hull);
+      svgEl('path', { class: 'boat-hull', d: 'M 9 0 L 3.2 -3.2 L -7.5 -3.2 Q -9.8 0 -7.5 3.2 L 3.2 3.2 Z' }, hull);
+      svgEl('path', { class: 'boat-deck', d: 'M 3.2 -2.1 L -5.2 -2.1 L -5.2 2.1 L 3.2 2.1 Z' }, hull);
+      svgEl('rect', { class: 'boat-cabin', x: -4.2, y: -1.7, width: 3.8, height: 3.4, rx: .8 }, hull);
+      svgEl('rect', { class: 'boat-stripe', x: -7.2, y: -.8, width: 2.6, height: 1.6, rx: .35 }, hull);
+      svgEl('text', { class: 'boat-emblem', x: 0.2, y: 1.8, 'text-anchor': 'middle', text: role === 'welfare' ? '♥' : '+' }, hull);
+      svgEl('circle', { class: 'boat-beacon', cx: 0.8, cy: 0, r: 1.1 }, hull);
+      svgEl('text', { class: 'crew-tag', y: -11, 'text-anchor': 'middle', text: c.short }, g);
       svgEl('title', { text: `${c.name} · ${role === 'welfare' ? 'animal welfare launch' : 'lifesaver rescue boat'}` }, g);
       const wake = svgEl('polyline', { class: 'boat-wake', points: '' }, refs.gLinks);
       const link = svgEl('line', {
@@ -887,7 +931,7 @@
 
     if (s) {
       refs.sensorView.innerHTML = sceneSVG(s, ui.sensorMode, d);
-      refs.sensorInfo.innerHTML = `<b>${esc(s.short)}</b><span>${s.conf}% · ${esc(d.callsign || d.name)} · ${esc(d.alt)} m</span>`;
+      refs.sensorInfo.innerHTML = `<b>${esc(s.short)}</b><span>Person detected · ${s.conf}% conf · ${esc(d.callsign || d.name)} · ${esc(d.alt)} m</span>`;
     } else {
       refs.sensorView.innerHTML = scanningSVG(d, ui.sensorMode);
       refs.sensorInfo.innerHTML = `<b>Scanning Sector ${esc(d.sector.id)}</b><span>No body-heat lock yet</span>`;
@@ -898,6 +942,9 @@
     });
   }
 
+  function animalEmoji(species){
+    return ({dog:'🐕',cat:'🐈',livestock:'🐄',bird:'🦅'})[species] || '🐾';
+  }
   function renderAnimals(force) {
     const rescued = world.animals.filter(a => a.rescued).length;
     const key = world.animals.map(a => `${a.id}:${a.detected ? 1 : 0}:${a.status}:${a.rescued ? 1 : 0}:${a.missed ? 1 : 0}`).join('|');
@@ -922,7 +969,7 @@
         action = `<button class="btn tiny" data-animal="${esc(a.id)}">Rescue</button>`;
       }
       return `<div class="a-row${a.rescued ? ' done' : ''}${a.missed ? ' missed' : ''}${a.status === 'responding' ? ' active' : ''}">
-        <span class="a-icon a-${esc(a.species)}" aria-hidden="true"><svg viewBox="0 0 16 16"><circle cx="4" cy="5" r="1.7"/><circle cx="8" cy="3.6" r="1.7"/><circle cx="12" cy="5" r="1.7"/><ellipse cx="8" cy="10.4" rx="4.2" ry="3.2"/></svg></span>
+        <span class="a-icon a-${esc(a.species)}" aria-hidden="true" style="font-size:18px;line-height:1;filter:saturate(.9)">${animalEmoji(a.species)}</span>
         <div class="a-main"><b>${esc(a.name)}</b><span>${esc(a.area)}</span></div>
         <div class="a-side">${status}${action}</div>
       </div>`;
@@ -958,7 +1005,7 @@
     closeReport();
     closeScan();
 
-    refs.captureTitle.textContent = `Sensor capture · ${s.short}`;
+    refs.captureTitle.textContent = `Person capture · ${s.short}`;
     refs.captureRgb.innerHTML = sceneSVG(s, 'rgb', d);
     refs.captureThermal.innerHTML = sceneSVG(s, 'thermal', d);
 
@@ -967,13 +1014,16 @@
       ? (s.onTime ? 'On time' : 'Overdue')
       : s.triage === 'green' ? 'No window'
       : s.overdue ? 'Overdue' : rem == null ? '—' : fmtCountdown(rem);
+    const heat = s.triage === 'red' ? '39.4°C · HIGH' : s.triage === 'amber' ? '37.8°C · WARM' : '36.9°C · NORMAL';
+    const heatColor = s.triage === 'red' ? '#d95a4a' : s.triage === 'amber' ? '#d89a3a' : '#4a9a72';
     refs.captureMeta.innerHTML = `
-      <div><span>Contact</span><b>${esc(s.name)}</b></div>
+      <div><span>Person / contact</span><b>${esc(s.name)}</b></div>
       <div><span>Capture drone</span><b>${esc(d ? d.name : '—')}</b></div>
+      <div><span>Thermal heat</span><b style="color:${heatColor}">${heat}</b></div>
+      <div><span>AI confidence</span><b>${s.conf}%</b></div>
       <div><span>Sensor fusion</span><b>${esc(s.sensor)}</b></div>
-      <div><span>Confidence</span><b>${s.conf}%</b></div>
-      <div><span>Rescue window</span><b class="${timerClass(rem, s.overdue)}">${esc(windowText)}</b></div>
-      <div><span>Surroundings</span><b>${esc(s.area)}</b></div>`;
+      <div><span>Location</span><b>${esc(s.area)}</b></div>
+      <div><span>Rescue window</span><b class="${timerClass(rem, s.overdue)}">${esc(windowText)}</b></div>`;
 
     refs.captureModal.classList.add('show');
     refs.captureModal.setAttribute('aria-hidden', 'false');

@@ -59,37 +59,52 @@
       stops.forEach(([o, c, a]) => el('stop', { offset: o, 'stop-color': c, 'stop-opacity': a == null ? 1 : a }, g));
     };
     grad('ground-grad', [[0, '#f1f3e9'], [.55, '#edf0e6'], [1, '#e4eadd']], true);
-    radial('flood-grad', [[0, '#8fc6dd', .58], [.62, '#b3dcec', .48], [1, '#d6ebf4', .36]]);
+    radial('flood-grad', [[0, '#4eaed4', .72], [.55, '#74c5e3', .62], [1, '#a9dced', .42]]);
     radial('hill-grad', [[0, '#e4f0da'], [.7, '#d9e9cd'], [1, '#cedebb']]);
-    grad('river-grad', [[0, '#96cbe1'], [.5, '#a9d5e7'], [1, '#8cc2d9']]);
+    grad('river-grad', [[0, '#5fb4d7'], [.5, '#79c6e2'], [1, '#4ea8cd']]);
 
     /* ---------- base ground wash ---------- */
     el('rect', { x: 0, y: 0, width: W, height: H, fill: 'url(#ground-grad)' }, gRoads);
 
     /* ---------- street grid ---------- */
     const roadCasing = M.roadCasing || '#dcded4';
-    for (let x = 380; x <= 1620; x += 100) {
-      el('line', { x1: x, y1: 60, x2: x, y2: 1220, stroke: roadCasing, 'stroke-width': 9.5 }, gRoads);
-      el('line', { x1: x, y1: 60, x2: x, y2: 1220, stroke: M.road, 'stroke-width': 7 }, gRoads);
+    for (let x = 380; x <= 2020; x += 100) {
+      el('line', { x1: x, y1: 60, x2: x, y2: 1460, stroke: roadCasing, 'stroke-width': 9.5 }, gRoads);
+      el('line', { x1: x, y1: 60, x2: x, y2: 1460, stroke: M.road, 'stroke-width': 7 }, gRoads);
     }
-    for (let y = 120; y <= 1120; y += 100) {
-      el('line', { x1: 320, y1: y, x2: 1660, y2: y, stroke: roadCasing, 'stroke-width': 9.5 }, gRoads);
-      el('line', { x1: 320, y1: y, x2: 1660, y2: y, stroke: M.road, 'stroke-width': 7 }, gRoads);
+    for (let y = 120; y <= 1360; y += 100) {
+      el('line', { x1: 320, y1: y, x2: 2060, y2: y, stroke: roadCasing, 'stroke-width': 9.5 }, gRoads);
+      el('line', { x1: 320, y1: y, x2: 2060, y2: y, stroke: M.road, 'stroke-width': 7 }, gRoads);
     }
     // primary avenue + east-west arterial with a soft casing for depth
-    el('line', { x1: 860, y1: 40, x2: 860, y2: 1240, stroke: roadCasing, 'stroke-width': 15 }, gRoads);
-    el('line', { x1: 300, y1: 580, x2: 1700, y2: 580, stroke: roadCasing, 'stroke-width': 14 }, gRoads);
-    el('line', { x1: 860, y1: 40, x2: 860, y2: 1240, stroke: M.road, 'stroke-width': 12 }, gRoads);
-    el('line', { x1: 300, y1: 580, x2: 1700, y2: 580, stroke: M.road, 'stroke-width': 11 }, gRoads);
-    el('line', { x1: 860, y1: 40, x2: 860, y2: 1240, stroke: M.roadLane, 'stroke-width': 1.2, 'stroke-dasharray': '10 9', 'stroke-opacity': .8 }, gRoads);
-    el('line', { x1: 300, y1: 580, x2: 1700, y2: 580, stroke: M.roadLane, 'stroke-width': 1.2, 'stroke-dasharray': '10 9', 'stroke-opacity': .8 }, gRoads);
+    el('line', { x1: 860, y1: 40, x2: 860, y2: 1480, stroke: roadCasing, 'stroke-width': 15 }, gRoads);
+    el('line', { x1: 300, y1: 580, x2: 2100, y2: 580, stroke: roadCasing, 'stroke-width': 14 }, gRoads);
+    el('line', { x1: 860, y1: 40, x2: 860, y2: 1480, stroke: M.road, 'stroke-width': 12 }, gRoads);
+    el('line', { x1: 300, y1: 580, x2: 2100, y2: 580, stroke: M.road, 'stroke-width': 11 }, gRoads);
+    el('line', { x1: 860, y1: 40, x2: 860, y2: 1480, stroke: M.roadLane, 'stroke-width': 1.2, 'stroke-dasharray': '10 9', 'stroke-opacity': .8 }, gRoads);
+    el('line', { x1: 300, y1: 580, x2: 2100, y2: 580, stroke: M.roadLane, 'stroke-width': 1.2, 'stroke-dasharray': '10 9', 'stroke-opacity': .8 }, gRoads);
 
     /* street trees give the grid a little life without hiding roads */
-    for (let x = 420; x <= 1580; x += 110) {
-      [52, 1186].forEach(y => {
+    for (let x = 420; x <= 1780; x += 110) {
+      [52, 1460].forEach(y => {
+        if (y > H - 20) return;
         el('circle', { cx: x, cy: y + (rng() - .5) * 6, r: 2.4 + rng() * 1.6, fill: M.tree, stroke: M.treeDark, 'stroke-width': .5, opacity: .9 }, gRoads);
       });
     }
+
+    /* broken/fallen trees for realism (flood damage) */
+    const broken = [
+      {x:560,y:760,a:-18},{x:910,y:1040,a:24},{x:1280,y:930,a:-35},{x:1460,y:640,a:12},
+      {x:430,y:1010,a:40},{x:1680,y:520,a:-22},{x:760,y:430,a:16},{x:1120,y:1180,a:-8}
+    ];
+    broken.forEach((b) => {
+      const g = el('g', { transform: `translate(${b.x} ${b.y}) rotate(${b.a})`, opacity: .85 }, gRoads);
+      el('line', { x1: -18, y1: 0, x2: 18, y2: 0, stroke: '#7a5a3a', 'stroke-width': 3.2, 'stroke-linecap': 'round' }, g);
+      el('line', { x1: 8, y1: 0, x2: 16, y2: -6, stroke: '#6a4c30', 'stroke-width': 2, 'stroke-linecap': 'round' }, g);
+      el('line', { x1: -4, y1: 0, x2: -12, y2: 5, stroke: '#6a4c30', 'stroke-width': 2, 'stroke-linecap': 'round' }, g);
+      el('circle', { cx: 20, cy: 0, r: 2.2, fill: '#8f7a5e' }, g);
+      el('ellipse', { cx: -14, cy: -2, rx: 7, ry: 3.2, fill: M.treeWarm || '#9b8f5a', opacity: .55 }, g);
+    });
 
     /* ---------- buildings ----------
        Shared plan (SV.CITY) so the 2D blocks, the 3D towers and the boat
@@ -200,25 +215,25 @@
     /* ---------- flood extent ---------- */
     const flood = { cx: SV.WATER.x, cy: SV.WATER.y, rx: SV.WATER.rx, ry: SV.WATER.ry };
     el('ellipse', { cx: flood.cx, cy: flood.cy, rx: flood.rx, ry: flood.ry, fill: 'url(#flood-grad)' }, gFlood);
-    el('ellipse', { cx: flood.cx, cy: flood.cy, rx: flood.rx, ry: flood.ry, fill: 'none', stroke: M.floodEdge, 'stroke-width': 1.3, 'stroke-dasharray': '6 5' }, gFlood);
+    el('ellipse', { cx: flood.cx, cy: flood.cy, rx: flood.rx, ry: flood.ry, fill: 'none', stroke: M.floodEdge, 'stroke-width': 1.5, 'stroke-dasharray': '6 5' }, gFlood);
     // depth bands
-    el('ellipse', { cx: flood.cx, cy: flood.cy, rx: flood.rx * .7, ry: flood.ry * .72, fill: 'none', stroke: M.floodEdge, 'stroke-width': .9, 'stroke-opacity': .28 }, gFlood);
-    el('ellipse', { cx: 820, cy: 880, rx: 250, ry: 118, fill: M.floodDeep, opacity: .55 }, gFlood);
-    el('ellipse', { cx: 1220, cy: 700, rx: 220, ry: 96, fill: M.floodDeep, opacity: .46 }, gFlood);
-    el('ellipse', { cx: 1000, cy: 760, rx: 120, ry: 62, fill: M.canalDeep, opacity: .3 }, gFlood);
+    el('ellipse', { cx: flood.cx, cy: flood.cy, rx: flood.rx * .7, ry: flood.ry * .72, fill: 'none', stroke: M.floodEdge, 'stroke-width': 1, 'stroke-opacity': .35 }, gFlood);
+    el('ellipse', { cx: 820, cy: 880, rx: 250, ry: 118, fill: M.floodDeep, opacity: .52 }, gFlood);
+    el('ellipse', { cx: 1220, cy: 700, rx: 220, ry: 96, fill: M.floodDeep, opacity: .44 }, gFlood);
+    el('ellipse', { cx: 1000, cy: 760, rx: 120, ry: 62, fill: M.canalDeep, opacity: .32 }, gFlood);
 
     // soft current lines clipped to the flood extent give the water some texture
     const floodClip = el('clipPath', { id: 'flood-clip' }, defs);
     el('ellipse', { cx: flood.cx, cy: flood.cy, rx: flood.rx, ry: flood.ry }, floodClip);
-    const waves = el('g', { 'clip-path': 'url(#flood-clip)', opacity: .62 }, gFlood);
-    for (let i = 0; i < 30; i++) {
+    const waves = el('g', { 'clip-path': 'url(#flood-clip)', opacity: .72 }, gFlood);
+    for (let i = 0; i < 38; i++) {
       const x = 360 + rng() * 1220;
       const y = 420 + rng() * 640;
-      const w = 26 + rng() * 58;
+      const w = 26 + rng() * 64;
       el('path', {
         d: `M ${x.toFixed(1)} ${y.toFixed(1)} q ${(w / 4).toFixed(1)} -4 ${(w / 2).toFixed(1)} 0 t ${(w / 2).toFixed(1)} 0`,
-        fill: 'none', stroke: i % 3 === 0 ? '#ffffff' : M.floodEdge, 'stroke-width': .8,
-        'stroke-linecap': 'round', opacity: (.16 + rng() * .2).toFixed(2)
+        fill: 'none', stroke: i % 3 === 0 ? '#ffffff' : M.floodEdge, 'stroke-width': .9,
+        'stroke-linecap': 'round', opacity: (.2 + rng() * .24).toFixed(2)
       }, waves);
     }
 

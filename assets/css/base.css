@@ -49,6 +49,10 @@ body{
   overflow:hidden;
   -webkit-font-smoothing:antialiased;
 }
+/* allow panels to scroll nicely */
+.col::-webkit-scrollbar,#crew-list::-webkit-scrollbar,#fleet-list::-webkit-scrollbar,.queue::-webkit-scrollbar,.log::-webkit-scrollbar{width:8px;height:8px}
+.col::-webkit-scrollbar-thumb,#crew-list::-webkit-scrollbar-thumb,#fleet-list::-webkit-scrollbar-thumb,.queue::-webkit-scrollbar-thumb,.log::-webkit-scrollbar-thumb{background:#d7d9d5;border-radius:99px;border:2px solid transparent;background-clip:padding-box}
+.col::-webkit-scrollbar-thumb:hover,#crew-list::-webkit-scrollbar-thumb:hover,#fleet-list::-webkit-scrollbar-thumb:hover{background:#bfc5c1}
 button,input,select,textarea{font-family:inherit}
 button{color:inherit}
 ::selection{background:rgba(47,95,87,.12)}
@@ -134,13 +138,13 @@ main{
   gap:16px;
   padding:16px 20px 20px;
 }
-.col{display:flex;flex-direction:column;gap:14px;min-height:0}
-.col.left{overflow:auto;padding-right:2px}
-.col.right{overflow:auto}
+.col{display:flex;flex-direction:column;gap:14px;min-height:0;overflow-y:auto;overflow-x:hidden;padding-right:2px;scrollbar-width:thin}
+.col.left{overflow-y:auto}
+.col.right{overflow-y:auto}
 .col.right .queue-panel{flex:0 0 auto;max-height:352px}
-.col.right .queue{max-height:304px}
+.col.right .queue{max-height:304px;overflow-y:auto}
 .col.right .log-panel{flex:0 0 auto;max-height:300px}
-.col.right .log{max-height:248px}
+.col.right .log{max-height:248px;overflow-y:auto}
 
 .panel{
   background:var(--surface);
@@ -163,6 +167,8 @@ main{
 .list:empty{display:none}
 
 /* ---------- unit rows ---------- */
+#crew-list{max-height:260px;overflow-y:auto;overflow-x:hidden;scrollbar-width:thin}
+#fleet-list{max-height:260px;overflow-y:auto;overflow-x:hidden;scrollbar-width:thin}
 
 .unit{padding:11px 14px;border-bottom:1px solid var(--line);position:relative}
 .unit:last-child{border-bottom:0}

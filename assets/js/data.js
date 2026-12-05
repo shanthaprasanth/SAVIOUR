@@ -4,8 +4,8 @@ window.SV = window.SV || {};
 (function (SV) {
   'use strict';
 
-  SV.WORLD = { w: 2000, h: 1250 };
-  SV.BASE = { x: 1560, y: 1120 };
+  SV.WORLD = { w: 2400, h: 1500 };
+  SV.BASE = { x: 1760, y: 1320 };
   SV.DETECT_R = 155;
   SV.DRONE_SPEED = 112;
   SV.DRONE_BASE_ALT = 54;     // metres above the city floor before terrain clearance
@@ -41,17 +41,17 @@ window.SV = window.SV || {};
     tree: '#8fbb83',
     treeDark: '#6f9d66',
     treeWarm: '#b6b56a',
-    river: '#a9d5e7',
-    riverEdge: '#79b3cf',
-    riverDeep: '#8cc6dd',
-    flood: '#cfe7f3',
-    floodDeep: '#a9d0e3',
-    floodEdge: '#7fb1ca',
-    canal: '#bfe1ee',
-    canalDeep: '#9ccde0',
-    canalEdge: '#76aec9',
-    water3d: '#8fc7dd',
-    water3dDeep: '#5a9fbe',
+    river: '#6bb7d8',
+    riverEdge: '#3f93b8',
+    riverDeep: '#4ea6ca',
+    flood: '#7fc8e3',
+    floodDeep: '#4ea8cc',
+    floodEdge: '#3f96bc',
+    canal: '#86cce6',
+    canalDeep: '#58b2d2',
+    canalEdge: '#4298be',
+    water3d: '#4eaed2',
+    water3dDeep: '#2d86ad',
     landmark: '#dcd5c5',
     landmarkEdge: '#bcb5a4',
     boat: '#f6f6f1',
@@ -162,14 +162,23 @@ window.SV = window.SV || {};
       sector:{ id:'F', x:1260, y:560, w:420, h:560 }, pad:{ x:1680, y:1140 }, battery:84 }
   ];
 
+  /* Evacuation point — all recovered people/animals are routed here. */
+  SV.EVACUATION = {
+    id:'evac', x: 350, y: 260, name:'Evacuation Shelter', short:'EVAC SHELTER',
+    area:'North Ridge Safe Zone · elev 22 m', capacity: 120
+  };
+
   /* Animal welfare side quests — optional rescues with their own countdown. */
   SV.ANIMALS = [
     { id:'an1', x:600,  y:520, species:'dog',       name:'Trapped dog',        area:'Block C-12 · apartment roof', window:100 },
     { id:'an2', x:1120, y:460, species:'cat',       name:'Cat in flooded lane', area:'Block E-3 · school lane',    window:105 },
-    { id:'an3', x:980,  y:1090, species:'livestock', name:'Stranded livestock', area:'South fields · barn',        window:115 },
-    { id:'an4', x:1300, y:700, species:'bird',      name:'Grounded bird',      area:'Block G-8 · fuel depot',     window:95 },
+    { id:'an3', x:980,  y:1090, species:'livestock', name:'Stranded cow',       area:'South fields · barn',        window:115 },
+    { id:'an4', x:1300, y:700, species:'bird',      name:'Injured bird',       area:'Block G-8 · fuel depot',     window:95 },
     { id:'an5', x:460,  y:700, species:'dog',       name:'Dog on temple road', area:'Block B-9 · temple steps',   window:100 },
-    { id:'an6', x:1540, y:980, species:'cat',       name:'Cat on dock roof',   area:'FOB-7 · harbour sheds',      window:110 }
+    { id:'an6', x:1540, y:980, species:'cat',       name:'Cat on dock roof',   area:'FOB-7 · harbour sheds',      window:110 },
+    { id:'an7', x:760,  y:1020, species:'dog',      name:'Stranded puppy',     area:'Block C-11 · flooded yard',  window:110 },
+    { id:'an8', x:1480, y:420,  species:'livestock', name:'Trapped goat',       area:'NH-9 · service road',        window:120 },
+    { id:'an9', x:260,  y:520,  species:'bird',      name:'Grounded heron',     area:'Riverside marsh · north bank',window:100 }
   ];
 
   /* Lifesaver boats — the surface fleet. Four heavy rescue hulls work the

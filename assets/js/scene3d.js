@@ -44,10 +44,10 @@
     tree: mapHex('tree', '#8fbb83'),
     treeDeep: mapHex('treeDark', '#6f9d66'),
     treeWarm: mapHex('treeWarm', '#b6b56a'),
-    river: 0x93c8df,
-    flood: mapHex('water3d', '#8fc7dd'),
-    floodDeep: mapHex('water3dDeep', '#5a9fbe'),
-    canal: mapHex('canal', '#bfe1ee'),
+    river: 0x5fb6d9,
+    flood: mapHex('water3d', '#4eaed2'),
+    floodDeep: mapHex('water3dDeep', '#2d86ad'),
+    canal: mapHex('canal', '#86cce6'),
     building: mapHex('building', '#e8e2d4'),
     landmark: mapHex('landmark', '#dcd5c5'),
     boat: 0xf6f6f1,
@@ -91,6 +91,7 @@
     boatId: null,
     elapsed: 0,
     hudAcc: 0,
+    waterAcc: 0,
     cameraSnap: true,
     smoothYaw: 0,
     dragging: false,
@@ -1137,6 +1138,30 @@
     });
   }
 
+  function buildEvacuation() {
+    const e = SV.EVACUATION;
+    if (!e) return;
+    const green = 0x2f9e6a;
+    addCircle(58, green, X(e.x), 1.3, Z(e.y), staticGroup, 0.10);
+    addRing(54, 58, green, X(e.x), 1.35, Z(e.y), staticGroup, 0.5);
+    addRing(28, 31, green, X(e.x), 1.35, Z(e.y), staticGroup, 0.6);
+    // shelter building
+    const wall = std(0xf3f5ef, { roughness: 0.9 });
+    const roof = std(0x2f9e6a, { roughness: 0.7 });
+    box(46, 14, 30, wall, X(e.x), 7, Z(e.y), staticGroup).castShadow = true;
+    const r = mesh(new THREE.ConeGeometry(34, 14, 4), roof, X(e.x), 21, Z(e.y), staticGroup);
+    r.rotation.y = Math.PI/4; r.castShadow = true;
+    box(8, 10, 1.5, std(0x3a7a5c), X(e.x), 5, Z(e.y + 15.5), staticGroup);
+    // flag
+    mesh(new THREE.CylinderGeometry(.5,.5,28,8), std(0xcfd6d1), X(e.x - 28), 14, Z(e.y - 10), staticGroup);
+    const flag = box(10, 6, .4, std(0x35c486), X(e.x - 22.5), 24, Z(e.y - 10), staticGroup);
+    flag.userData.flag = true;
+    const label = makeLabel('EVACUATION SHELTER · SAFE ZONE', green);
+    label.scale.set(150, 24, 1);
+    label.position.set(X(e.x), 44, Z(e.y));
+    staticGroup.add(label);
+  }
+
   function buildBase() {
     const teal = C.boatTrim;
     addCircle(64, teal, X(SV.BASE.x), 1.35, Z(SV.BASE.y), staticGroup, 0.08);
@@ -1157,6 +1182,8 @@
     label.scale.set(118, 22, 1);
     label.position.set(X(SV.BASE.x), 34, Z(SV.BASE.y));
     staticGroup.add(label);
+
+    buildEvacuation();
   }
 
   function buildSectors() {
@@ -1232,22 +1259,65 @@
     const key = color >>> 0;
     if (!personMaterials.has(key)) {
       personMaterials.set(key, std(color, {
-        emissive: color, emissiveIntensity: 0.2, roughness: 0.7
+        emissive: color, emissiveIntensity: 0.06, roughness: 0.72
       }));
     }
     return personMaterials.get(key);
   }
 
-  function makePerson(color) {
+  function clothingMat(hex) {
+    const key = ('c'+hex) >>> 0;
+    if (!personMaterials.has(key)) personMaterials.set(key, std(hex, { roughness: 0.85 }));
+    return personMaterials.get(key);
+  }
+  function skinMat(hex) {
+    const key = ('s'+hex) >>> 0;
+    if (!personMaterials.has(key)) personMaterials.set(key, std(hex, { roughness: 0.75 }));
+    return personMaterials.get(key);
+  }
+
+  function makePerson(color, seed) {
     const g = new THREE.Group();
-    const mat = personMaterial(color);
-    const body = new THREE.Mesh(personGeo, mat);
-    body.position.y = 3.2;
-    body.castShadow = true;
-    const head = new THREE.Mesh(personHeadGeo, mat);
-    head.position.y = 7.9;
-    head.castShadow = true;
-    g.add(body, head);
+    const rng = mulberry32((seed || 1) >>> 0);
+    const skinTones = [0xf1c9a5, 0xe0ac7a, 0xc98b5e, 0xa86b45, 0x8d5524];
+    const cloth = [color, 0x3a6ea5, 0x2f7d6b, 0xc4553d, 0xd6a23a, 0x6e6a86, 0x7a8b4a];
+    const skin = skinMat(skinTones[(rng()*skinTones.length)|0]);
+    const shirt = clothingMat(cloth[(rng()*cloth.length)|0]);
+    const pants = clothingMat(0x3d4652);
+    const shoe = clothingMat(0x2a2f35);
+
+    // torso
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(2.8, 3.6, 1.8), shirt);
+    torso.position.y = 5.0; torso.castShadow = true; g.add(torso);
+    // hips/legs
+    const hips = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.2, 1.7), pants);
+    hips.position.y = 2.8; hips.castShadow = true; g.add(hips);
+    [-0.7, 0.7].forEach((x) => {
+      const leg = new THREE.Mesh(new THREE.CapsuleGeometry(0.55, 2.2, 3, 6), pants);
+      leg.position.set(x, 1.5, 0); leg.castShadow = true; g.add(leg);
+      const foot = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.5, 1.6), shoe);
+      foot.position.set(x, 0.25, 0.25); g.add(foot);
+    });
+    // arms
+    [-1.8, 1.8].forEach((x) => {
+      const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.42, 2.1, 3, 6), shirt);
+      arm.position.set(x, 4.8, 0); arm.rotation.z = x > 0 ? -0.18 : 0.18; arm.castShadow = true; g.add(arm);
+      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.5, 8, 8), skin);
+      hand.position.set(x * 1.05, 3.4, 0.1); g.add(hand);
+    });
+    // neck + head
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.45,0.55,0.7,8), skin);
+    neck.position.y = 7.1; g.add(neck);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(1.45, 14, 12), skin);
+    head.position.y = 8.3; head.castShadow = true; g.add(head);
+    // hair cap
+    const hairColors = [0x2b1d14,0x4b3621,0x1f1f1f,0x6b4c2a,0x3a2a1a];
+    const hair = new THREE.Mesh(new THREE.SphereGeometry(1.48, 14, 10, 0, Math.PI*2, 0, Math.PI/2), clothingMat(hairColors[(rng()*hairColors.length)|0]));
+    hair.position.y = 8.45; g.add(hair);
+
+    // subtle life pose
+    g.rotation.y = rng() * Math.PI * 2;
+    g.userData.bobPhase = rng() * Math.PI * 2;
     return g;
   }
 
@@ -1278,27 +1348,21 @@
     g.add(people);
     const rng = mulberry32(hashStr(s.id + ':' + s.name));
     const n = clamp(s.pax || 1, 1, 6);
-    // One baked mesh for the whole group instead of two draw calls per person.
-    // The group still sways gently; individual figures no longer bob on their
-    // own, which is invisible at mission-camera distance but saves ~100 calls.
-    const personGeos = [];
+    // Individual simple characters (more readable/realistic than 2-shape blobs)
+    const peopleList = [];
     for (let i = 0; i < n; i++) {
-      const a = (i / n) * Math.PI * 2 + rng() * 0.5;
-      const r = i === 0 ? 0 : 5 + rng() * 5;
-      const mat = new THREE.Matrix4().compose(
-        new THREE.Vector3(Math.cos(a) * r, 0, Math.sin(a) * r),
-        new THREE.Quaternion().setFromEuler(new THREE.Euler(0, -a, 0)),
-        new THREE.Vector3(0.92, 0.92, 0.92)
-      );
-      const body = personGeo.index ? personGeo.toNonIndexed() : personGeo.clone();
-      body.applyMatrix4(mat.clone().multiply(new THREE.Matrix4().makeTranslation(0, 3.2, 0)));
-      const head = personHeadGeo.index ? personHeadGeo.toNonIndexed() : personHeadGeo.clone();
-      head.applyMatrix4(mat.clone().multiply(new THREE.Matrix4().makeTranslation(0, 7.9, 0)));
-      personGeos.push(body, head);
+      const a = (i / n) * Math.PI * 2 + rng() * 0.6;
+      const r = i === 0 ? 0 : 5.5 + rng() * 5.5;
+      const p = makePerson(color, ((hashStr(s.id) + i * 101) >>> 0));
+      p.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
+      p.rotation.y = -a + (rng() - 0.5) * 0.8;
+      p.scale.setScalar(0.92);
+      p.userData.baseY = 0;
+      p.userData.phase = rng() * Math.PI * 2;
+      people.add(p);
+      peopleList.push(p);
     }
-    const crowd = new THREE.Mesh(mergeMeshGeometries(personGeos), personMaterial(color));
-    crowd.castShadow = true;
-    people.add(crowd);
+    const crowd = people; // group containing individual people
 
     const label = makeLabel(`${s.short} · ${s.pax} PAX`, color);
     label.position.set(0, baseH + 76, 0);
@@ -1315,11 +1379,22 @@
 
     g.visible = false;
     const entry = {
-      group: g, ring, beam, people, crowd, label, baseH,
+      group: g, ring, beam, people, crowd, peopleList, label, baseH,
       phase: rng() * 6.28, lastSig: '', wasRescued: false
     };
     survivors3d.set(s.id, entry);
     return entry;
+  }
+
+  function tintPerson(person, hex) {
+    if (!person || !person.traverse) return;
+    person.traverse((o) => {
+      if (!o.isMesh || !o.material) return;
+      // tint clothing-like meshes (boxes/capsules) but keep skin/hair/shoes by rough heuristic: skip small dark shoes and skin spheres
+      if (o.geometry && o.geometry.type === 'BoxGeometry' && o.scale) {
+        // leave shoes/hips alone? easiest: tint torso/arms only by material color brightness
+      }
+    });
   }
 
   function syncSurvivor(entry, s) {
@@ -1334,7 +1409,16 @@
       entry.beamBase = s.rescued ? 0.06 : 0.15;
       entry.ring.material.opacity = entry.ringBase;
       entry.beam.material.opacity = entry.beamBase;
-      entry.crowd.material = personMaterial(color);
+      // recolor torso/arm meshes to reflect triage while keeping realistic skin/hair
+      (entry.peopleList || []).forEach((p) => {
+        let i = 0;
+        p.traverse((o) => {
+          if (!o.isMesh) return;
+          // torso is first box, arms are capsules after hips/legs; recolor shirt pieces
+          if (o.geometry.type === 'BoxGeometry' && o.position.y > 4.2 && o.position.y < 5.8) o.material = clothingMat(color);
+          if (o.geometry.type === 'CapsuleGeometry' && o.position.y > 4.0 && Math.abs(o.position.x) > 1.2) o.material = clothingMat(color);
+        });
+      });
       const text = s.rescued
         ? `${s.short} · SAFE`
         : `${s.short} · ${s.pax} PAX${s.overdue ? ' · OVERDUE' : ''}`;
@@ -1346,7 +1430,7 @@
       entry.wasRescued = !!s.rescued;
       entry.crowd.visible = !s.rescued;
       if (!s.rescued) {
-        entry.crowd.scale.setScalar(1);
+        (entry.peopleList || []).forEach((p) => { p.visible = true; p.scale.setScalar(0.92); p.position.y = p.userData.baseY || 0; });
         entry.people.position.x = 0;
         entry.people.position.z = 0;
       }
@@ -1360,7 +1444,18 @@
     entry.ring.material.opacity = Math.min(1, (entry.ringBase || 0.82) + (selected ? 0.24 : 0));
     entry.beam.material.opacity = Math.min(0.5, (entry.beamBase || 0.15) + (selected ? 0.12 : 0));
     entry.label.position.y = entry.baseH + 76 + Math.sin(t * 1.7 + entry.phase) * 1.3;
-    entry.people.position.y = entry.baseH + 1 + Math.sin(t * 1.6 + entry.phase) * 0.4;
+    entry.people.position.y = entry.baseH + 1;
+
+    // subtle idle "physics": bobbing/breathing and small waving
+    (entry.peopleList || []).forEach((p, idx) => {
+      const ph = p.userData.phase || 0;
+      const bob = Math.sin(t * 1.8 + ph) * 0.18;
+      p.position.y = (p.userData.baseY || 0) + bob;
+      p.rotation.z = Math.sin(t * 1.2 + ph) * 0.03;
+      // arm wave for urgency
+      const arm = p.children.find((c) => c.isMesh && c.geometry.type === 'CapsuleGeometry' && c.position.x > 1.2 && c.position.y > 4.0);
+      if (arm) arm.rotation.z = -0.18 + Math.sin(t * (s.triage === 'red' ? 4.2 : 2.2) + ph) * (s.triage === 'red' ? 0.55 : 0.18);
+    });
 
     // While a hull is on scene, walk the group to the waterline and shrink it
     // as if boarding. The crowd pops back for a fresh mission on reset.
@@ -1373,11 +1468,18 @@
         const reach = Math.min(len * 0.55, 42) * p;
         entry.people.position.x = (dx / len) * reach;
         entry.people.position.z = (dz / len) * reach;
-        entry.crowd.scale.setScalar(1 - p * 0.6);
+        (entry.peopleList || []).forEach((person, i) => {
+          person.scale.setScalar(0.92 * (1 - p * 0.65));
+          person.position.y = (person.userData.baseY || 0) - p * 0.8;
+          person.rotation.x = p * 0.15 * ((i % 2) ? -1 : 1);
+        });
       } else {
         entry.people.position.x *= 0.86;
         entry.people.position.z *= 0.86;
-        entry.crowd.scale.setScalar(1);
+        (entry.peopleList || []).forEach((person) => {
+          person.scale.setScalar(0.92);
+          person.rotation.x *= 0.8;
+        });
       }
     }
   }
@@ -1499,17 +1601,17 @@
      so it can be aimed with a simple Y rotation from the sim heading. */
   function boatHullGeometry() {
     const s = new THREE.Shape();
-    s.moveTo(-13.5, -5.2);
-    s.lineTo(5.5, -5.2);
-    s.quadraticCurveTo(14.5, -4.6, 18, 0);
-    s.quadraticCurveTo(14.5, 4.6, 5.5, 5.2);
-    s.lineTo(-13.5, 5.2);
-    s.lineTo(-16, 3.2);
-    s.lineTo(-16, -3.2);
+    s.moveTo(-10.2, -3.8);
+    s.lineTo(4.2, -3.8);
+    s.quadraticCurveTo(11.2, -3.3, 13.8, 0);
+    s.quadraticCurveTo(11.2, 3.3, 4.2, 3.8);
+    s.lineTo(-10.2, 3.8);
+    s.lineTo(-12.2, 2.3);
+    s.lineTo(-12.2, -2.3);
     s.closePath();
     const geo = new THREE.ExtrudeGeometry(s, {
-      depth: 4.4, bevelEnabled: true, bevelSize: 0.5,
-      bevelThickness: 0.45, bevelSegments: 2, curveSegments: 10
+      depth: 3.2, bevelEnabled: true, bevelSize: 0.35,
+      bevelThickness: 0.32, bevelSegments: 2, curveSegments: 10
     });
     geo.rotateX(-Math.PI / 2);
     geo.computeVertexNormals();
@@ -1535,35 +1637,35 @@
     hull.castShadow = true;
     hull.receiveShadow = true;
 
-    // deck, cabin, trim and rescue livery
-    box(22, 0.8, 9.4, deckMat, -1.5, 4.45, 0, g).receiveShadow = true;
-    [-5.05, 5.05].forEach(z => box(21, 1.05, 0.34, redMat, -3, 2.5, z, g));
-    box(21.5, 0.7, 11.1, trimMat, -2.5, 4.05, 0, g);
-    const cabin = box(9, 4.4, 6.8, hullMat, -4.5, 6.9, 0, g);
+    // deck, cabin, trim and rescue livery (scaled down for cleaner 3D view)
+    box(16.5, 0.6, 7.0, deckMat, -1.1, 3.4, 0, g).receiveShadow = true;
+    [-3.8, 3.8].forEach(z => box(15.5, 0.8, 0.26, redMat, -2.2, 1.9, z, g));
+    box(16, 0.55, 8.2, trimMat, -1.9, 3.1, 0, g);
+    const cabin = box(6.8, 3.2, 5.0, hullMat, -3.4, 5.2, 0, g);
     cabin.castShadow = true;
-    box(9.2, 1.8, 7, glassMat, -4.5, 7.1, 0, g);
-    box(9.8, 0.6, 7.4, trimMat, -4.5, 9.25, 0, g);
+    box(7.0, 1.3, 5.2, glassMat, -3.4, 5.3, 0, g);
+    box(7.4, 0.45, 5.6, trimMat, -3.4, 6.95, 0, g);
 
-    const roofBar = box(3.4, 0.9, 1.3, accentMat, -4.5, 9.95, 0, g);
+    const roofBar = box(2.6, 0.7, 1.0, accentMat, -3.4, 7.5, 0, g);
     roofBar.castShadow = true;
 
     // bow cleat + rescue ring
-    box(2.4, 0.8, 1.4, trimMat, 13, 4.9, 0, g);
-    const ringLife = mesh(new THREE.TorusGeometry(1.5, 0.45, 6, 16), redMat, -1.5, 6, 5.1, g);
+    box(1.8, 0.6, 1.0, trimMat, 9.6, 3.7, 0, g);
+    const ringLife = mesh(new THREE.TorusGeometry(1.1, 0.35, 6, 16), redMat, -1.2, 4.6, 3.8, g);
     ringLife.rotation.x = Math.PI / 2;
 
     const crewA = makePerson(0xf59e0b);
-    crewA.position.set(5.5, 4.8, 3);
-    crewA.scale.setScalar(0.62);
+    crewA.position.set(4.0, 3.7, 2.2);
+    crewA.scale.setScalar(0.52);
     const crewB = makePerson(0xf59e0b);
-    crewB.position.set(7.5, 4.8, -2.6);
-    crewB.scale.setScalar(0.62);
+    crewB.position.set(5.6, 3.7, -1.9);
+    crewB.scale.setScalar(0.52);
     g.add(crewA, crewB);
 
-    const ring = addRing(13, 16, accentHex, 0, 0.12, 0, g, 0.34);
+    const ring = addRing(10, 12.5, accentHex, 0, 0.12, 0, g, 0.34);
     const label = makeLabel(c.name, accentHex);
-    label.scale.set(64, 12, 1);
-    label.position.y = 20;
+    label.scale.set(54, 10.5, 1);
+    label.position.y = 15;
     g.add(label);
 
     const linkGeo = new THREE.BufferGeometry();
@@ -1576,10 +1678,10 @@
 
     // invisible pick volume so clicking a hull locks the chase camera on it
     const hit = new THREE.Mesh(
-      new THREE.BoxGeometry(34, 14, 18),
+      new THREE.BoxGeometry(26, 10, 14),
       new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
     );
-    hit.position.y = 5;
+    hit.position.y = 4;
     hit.userData.boatId = c.id;
     g.add(hit);
     pickables.push(hit);
@@ -1668,18 +1770,54 @@
     g.position.set(X(a.x), 0, Z(a.y));
     dynamicGroup.add(g);
     const color = 0xd97706;
-    const mat = std(color, { emissive: color, emissiveIntensity: 0.22, roughness: 0.7 });
-    const body = mesh(new THREE.CapsuleGeometry(2.3, 4.4, 3, 8), mat, 0, 5, 0, g);
-    body.rotation.z = Math.PI / 2;
-    body.castShadow = true;
-    mesh(new THREE.SphereGeometry(2.5, 10, 8), mat, 4.4, 6.4, 0, g);
-    [-2.4, 0, 2.4].forEach(dx => box(1, 3.5, 1, mat, dx, 2.2, -1.5, g));
-    [-2.4, 0, 2.4].forEach(dx => box(1, 3.5, 1, mat, dx, 2.2, 1.5, g));
+    const fur = {
+      dog: 0xc58a52,
+      cat: 0xd6d0c6,
+      livestock: 0xf0eadf,
+      bird: 0x7aa7c7
+    }[a.species] || 0xc58a52;
+    const mat = std(fur, { roughness: 0.85 });
+    const dark = std(0x5a4637, { roughness: 0.9 });
+    const accent = std(0xf2c14e, { roughness: 0.7, emissive: 0xf2c14e, emissiveIntensity: 0.08 });
 
-    const ring = addRing(11, 14, color, 0, 1.2, 0, g, 0.6);
+    if (a.species === 'dog') {
+      const body = mesh(new THREE.CapsuleGeometry(3.2, 5.5, 4, 8), mat, 0, 5.2, 0, g);
+      body.rotation.z = Math.PI / 2; body.castShadow = true;
+      mesh(new THREE.SphereGeometry(3.0, 12, 10), mat, 5.2, 7.0, 0, g).castShadow = true;
+      mesh(new THREE.SphereGeometry(1.3, 10, 8), dark, 7.8, 6.2, 0, g);
+      [[-2.8,-1.8],[-2.8,1.8],[2.2,-1.8],[2.2,1.8]].forEach(([dx,dz]) => mesh(new THREE.CylinderGeometry(.7,.7,4.2,6), dark, dx,2.1,dz,g));
+      mesh(new THREE.ConeGeometry(1.1,2.4,6), mat, 4.2, 10.2, -1.4, g).rotation.x = .2;
+      mesh(new THREE.ConeGeometry(1.1,2.4,6), mat, 4.2, 10.2, 1.4, g).rotation.x = -.2;
+      mesh(new THREE.CylinderGeometry(.35,.5,4.2,6), mat, -5.8, 6.2, 0, g).rotation.z = .9;
+    } else if (a.species === 'cat') {
+      const body = mesh(new THREE.CapsuleGeometry(2.4, 4.2, 4, 8), mat, 0, 4.4, 0, g);
+      body.rotation.z = Math.PI / 2; body.castShadow = true;
+      mesh(new THREE.SphereGeometry(2.4, 12, 10), mat, 4.2, 6.0, 0, g).castShadow = true;
+      [[-2.2,-1.3],[-2.2,1.3],[1.8,-1.3],[1.8,1.3]].forEach(([dx,dz]) => mesh(new THREE.CylinderGeometry(.55,.55,3.4,6), dark, dx,1.7,dz,g));
+      mesh(new THREE.ConeGeometry(.9,2.2,5), mat, 3.4, 8.8, -1.2, g);
+      mesh(new THREE.ConeGeometry(.9,2.2,5), mat, 3.4, 8.8, 1.2, g);
+      mesh(new THREE.CylinderGeometry(.28,.35,5.2,6), mat, -4.8, 5.2, 0, g).rotation.z = 1.1;
+    } else if (a.species === 'livestock') {
+      const body = mesh(new THREE.SphereGeometry(5.2, 14, 10), mat, 0, 5.4, 0, g);
+      body.scale.set(1.35, .95, .9); body.castShadow = true;
+      mesh(new THREE.SphereGeometry(2.8, 12, 10), mat, 6.2, 6.8, 0, g).castShadow = true;
+      mesh(new THREE.CapsuleGeometry(1.2,1.2,4,8), dark, 8.4, 5.8, 0, g).rotation.z = Math.PI/2;
+      [[-4.2,-2.4],[-4.2,2.4],[3.8,-2.4],[3.8,2.4]].forEach(([dx,dz]) => mesh(new THREE.CylinderGeometry(.9,.9,4.2,6), dark, dx,2.1,dz,g));
+      [[5.8,-2.2],[5.8,2.2]].forEach(([dx,dz]) => mesh(new THREE.ConeGeometry(.45,1.8,5), accent, dx,9.2,dz,g));
+    } else { // bird
+      const body = mesh(new THREE.SphereGeometry(2.8, 12, 10), mat, 0, 5.2, 0, g);
+      body.scale.set(1.3,.9,.9); body.castShadow = true;
+      mesh(new THREE.SphereGeometry(1.7, 10, 8), mat, 3.2, 6.8, 0, g);
+      mesh(new THREE.ConeGeometry(.45,1.8,6), accent, 4.8, 6.4, 0, g).rotation.z = -Math.PI/2;
+      box(5.2,.3,2.4, dark, -1.2, 5.4, 2.6, g).rotation.z = .2;
+      box(5.2,.3,2.4, dark, -1.2, 5.4, -2.6, g).rotation.z = .2;
+      [[-.2,-.6],[-.2,.6]].forEach(([dx,dz]) => mesh(new THREE.CylinderGeometry(.22,.22,2.2,6), accent, dx,1.2,dz,g));
+    }
+
+    const ring = addRing(12, 15.5, color, 0, 1.2, 0, g, 0.7);
     const label = makeLabel(a.name.toUpperCase(), color);
-    label.scale.set(80, 15, 1);
-    label.position.y = 22;
+    label.scale.set(84, 15.5, 1);
+    label.position.y = 24;
     g.add(label);
     g.visible = false;
     animals3d.set(a.id, { group: g, ring, label, color, phase: Math.random() * 6.28 });
@@ -1977,7 +2115,7 @@
 
     const look = state.boatLook;
     const ang = rad(state.smoothBoatYaw) + look.yaw;
-    const dist = 46;
+    const dist = 38;
     const horiz = dist * Math.cos(look.pitch);
     const bx = X(c.x);
     const bz = Z(c.y);
@@ -1985,15 +2123,15 @@
 
     const pos = new THREE.Vector3(
       bx - Math.cos(ang) * horiz,
-      by + 9 + dist * Math.sin(look.pitch),
+      by + 7.5 + dist * Math.sin(look.pitch),
       bz - Math.sin(ang) * horiz
     );
     if (!snap) camera.position.lerp(pos, 1 - Math.exp(-8 * dt));
     else camera.position.copy(pos);
     const ahead = new THREE.Vector3(
-      bx + Math.cos(rad(state.smoothBoatYaw)) * 24,
-      by + 5,
-      bz + Math.sin(rad(state.smoothBoatYaw)) * 24
+      bx + Math.cos(rad(state.smoothBoatYaw)) * 20,
+      by + 4.2,
+      bz + Math.sin(rad(state.smoothBoatYaw)) * 20
     );
     camera.fov = look.fov;
     camera.updateProjectionMatrix();
@@ -2236,6 +2374,11 @@
 
     updateCamera(d);
     syncDynamic(d, false);
+    state.waterAcc += d;
+    if (state.waterAcc >= 1 / 30) {
+      updateWater(state.elapsed);
+      state.waterAcc = 0;
+    }
     state.hudAcc += d;
     if (state.hudAcc > 0.12) {
       state.hudAcc = 0;
